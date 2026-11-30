@@ -1,0 +1,123 @@
+// This is a basic Flutter widget test.
+//
+// To perform an interaction with a widget in your test, use the WidgetTester
+// utility in the flutter_test package. For example, you can send tap and scroll
+// gestures. You can also use WidgetTester to find child widgets in the widget
+// tree, read text, and verify that the values of widget properties are correct.
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pourpay/data/seed_products.dart';
+import 'package:pourpay/main.dart';
+import 'package:pourpay/providers/cart_provider.dart';
+import 'package:pourpay/providers/product_provider.dart';
+import 'package:pourpay/providers/transaction_provider.dart';
+import 'package:pourpay/screens/checkout_screen.dart';
+import 'package:pourpay/widgets/product_card.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfiNoIsolate;
+  });
+
+  test('CartProvider adds and increments matching cart items', () {
+    final cart = CartProvider();
+    final coffee = seedProducts.first;
+
+    cart.addProduct(
+      coffee,
+      variantSummary: 'Iced, Regular, Normal Sugar',
+      unitPrice: 18000,
+    );
+    cart.addProduct(
+      coffee,
+      variantSummary: 'Iced, Regular, Normal Sugar',
+      unitPrice: 18000,
+    );
+
+    expect(cart.itemCount, 2);
+    expect(cart.subtotal, 36000);
+    expect(cart.items.single.quantity, 2);
+  });
+
+  test('CartProvider removes the last quantity', () {
+    final cart = CartProvider();
+    cart.addProduct(seedProducts.last);
+
+    cart.decrement(cart.items.single);
+
+    expect(cart.itemCount, 0);
+    expect(cart.subtotal, 0);
+  });
+
+  test('ProductProvider starts with seed menu content', () {
+    final provider = ProductProvider();
+
+    expect(provider.products, seedProducts);
+    expect(provider.products, isNotEmpty);
+    expect(provider.filteredProducts(category: 'Kopi'), hasLength(4));
+    expect(provider.filteredProducts(search: 'croissant'), hasLength(1));
+  });
+
+  test('ProductProvider loads the seeded menu from SQLite', () async {
+    final provider = ProductProvider();
+
+    await provider.loadProducts();
+
+    expect(provider.isLoading, isFalse);
+    expect(provider.hasLoaded, isTrue);
+    expect(provider.errorMessage, isEmpty);
+    expect(provider.products, hasLength(seedProducts.length));
+    expect(provider.filteredProducts(category: 'Kopi'), hasLength(4));
+  });
+
+  test(
+    'TransactionProvider finishes loading an empty SQLite history',
+    () async {
+      final provider = TransactionProvider();
+
+      await provider.loadTransactions();
+
+      expect(provider.isLoading, isFalse);
+      expect(provider.errorMessage, isEmpty);
+      expect(provider.transactions, isEmpty);
+    },
+  );
+
+  testWidgets('coffee can be added and checkout sees the same cart', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const MyApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Kopi'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProductCard), findsNWidgets(4));
+    await tester.tap(find.byType(ProductCard).first);
+    await tester.pumpAndSettle();
+
+    final addButton = find.textContaining('Tambah ke Pesanan');
+    expect(addButton, findsOneWidget);
+    await tester.tap(addButton);
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 item'), findsOneWidget);
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .hideCurrentSnackBar();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lihat Pesanan →'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CheckoutScreen), findsOneWidget);
+    expect(find.text('Checkout'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
