@@ -2,7 +2,7 @@
 
 PourPay is a Flutter point-of-sale app for a small coffee shop. It provides a
 cashier flow, local transaction history, and menu management for coffee and
-snacks.
+snacks. This app is heavily using ai in the process of building.
 
 ## Features
 
