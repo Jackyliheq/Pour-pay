@@ -21,6 +21,9 @@ class ProductModel {
   final bool isAvailable;
   final String? createdAt;
 
+  String get displayCategory =>
+      category == 'Makanan Ringan' ? 'Snacks' : category;
+
   Map<String, Object?> toMap() {
     return {
       'id': id,

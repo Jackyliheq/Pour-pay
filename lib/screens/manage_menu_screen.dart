@@ -119,18 +119,18 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
-                for (final category in const [
-                  'Semua',
-                  'Kopi',
-                  'Makanan Ringan',
-                ])
+                for (final category in const {
+                  'Semua': 'Semua',
+                  'Kopi': 'Kopi',
+                  'Makanan Ringan': 'Snacks',
+                }.entries)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text(category),
-                      selected: _category == category,
+                      label: Text(category.value),
+                      selected: _category == category.key,
                       onSelected: (_) {
-                        setState(() => _category = category);
+                        setState(() => _category = category.key);
                       },
                       showCheckmark: false,
                       selectedColor: AppColors.accentAmber.withValues(
@@ -230,7 +230,7 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
                                         ),
                                       ),
                                       Text(
-                                        product.category,
+                                        product.displayCategory,
                                         style: const TextStyle(
                                           color: AppColors.textMuted,
                                           fontSize: 12,

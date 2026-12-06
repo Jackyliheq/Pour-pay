@@ -156,7 +156,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                 DropdownMenuItem(value: 'Kopi', child: Text('Kopi')),
                 DropdownMenuItem(
                   value: 'Makanan Ringan',
-                  child: Text('Makanan Ringan'),
+                  child: Text('Snacks'),
                 ),
               ],
               onChanged: (value) {

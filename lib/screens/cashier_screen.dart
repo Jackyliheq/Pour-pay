@@ -78,32 +78,32 @@ class _CashierScreenState extends State<CashierScreen> {
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     children: [
-                      for (final category in const [
-                        'Semua',
-                        'Kopi',
-                        'Makanan Ringan',
-                      ])
+                      for (final category in const {
+                        'Semua': 'Semua',
+                        'Kopi': 'Kopi',
+                        'Makanan Ringan': 'Snacks',
+                      }.entries)
                         Padding(
                           padding: const EdgeInsets.only(right: 8),
                           child: ChoiceChip(
-                            label: Text(category),
-                            selected: _category == category,
+                            label: Text(category.value),
+                            selected: _category == category.key,
                             onSelected: (_) {
-                              setState(() => _category = category);
+                              setState(() => _category = category.key);
                             },
                             selectedColor: AppColors.accentAmber.withValues(
                               alpha: 0.18,
                             ),
                             labelStyle: TextStyle(
-                              color: _category == category
+                              color: _category == category.key
                                   ? AppColors.primaryEspresso
                                   : AppColors.textMuted,
-                              fontWeight: _category == category
+                              fontWeight: _category == category.key
                                   ? FontWeight.w700
                                   : FontWeight.w500,
                             ),
                             side: BorderSide(
-                              color: _category == category
+                              color: _category == category.key
                                   ? AppColors.accentAmber
                                   : AppColors.textMuted.withValues(alpha: 0.25),
                             ),

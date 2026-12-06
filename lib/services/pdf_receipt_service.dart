@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -17,6 +18,7 @@ class PdfReceiptService {
   }
 
   static Future<Uint8List> buildReceipt(TransactionModel transaction) async {
+    await initializeDateFormatting('id_ID');
     final document = pw.Document();
     final createdAt = DateTime.tryParse(transaction.createdAt);
     final dateText = createdAt == null

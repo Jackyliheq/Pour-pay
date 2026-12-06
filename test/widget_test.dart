@@ -7,11 +7,14 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pourpay/models/cart_item_model.dart';
+import 'package:pourpay/models/transaction_model.dart';
 import 'package:pourpay/data/seed_products.dart';
 import 'package:pourpay/main.dart';
 import 'package:pourpay/providers/cart_provider.dart';
 import 'package:pourpay/providers/product_provider.dart';
 import 'package:pourpay/providers/transaction_provider.dart';
+import 'package:pourpay/services/pdf_receipt_service.dart';
 import 'package:pourpay/screens/checkout_screen.dart';
 import 'package:pourpay/widgets/product_card.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -86,6 +89,24 @@ void main() {
     },
   );
 
+  test('receipt generation returns a PDF for a saved transaction', () async {
+    final transaction = TransactionModel(
+      invoiceNo: 'PP-20261206-1234',
+      orderType: 'TAKEAWAY',
+      customerName: 'Test',
+      totalAmount: 18000,
+      paymentMethod: 'CASH',
+      cashReceived: 20000,
+      changeAmount: 2000,
+      createdAt: '2026-12-06T01:00:00.000',
+      items: [CartItemModel(product: seedProducts.first, quantity: 1)],
+    );
+
+    final bytes = await PdfReceiptService.buildReceipt(transaction);
+
+    expect(String.fromCharCodes(bytes.take(4)), '%PDF');
+  });
+
   testWidgets('coffee can be added and checkout sees the same cart', (
     tester,
   ) async {
@@ -96,6 +117,11 @@ void main() {
 
     await tester.pumpWidget(const MyApp());
     await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(ChoiceChip, 'Snacks'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Snacks'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProductCard), findsNWidgets(2));
 
     await tester.tap(find.widgetWithText(ChoiceChip, 'Kopi'));
     await tester.pumpAndSettle();
