@@ -7,6 +7,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:pourpay/models/cart_item_model.dart';
 import 'package:pourpay/models/transaction_model.dart';
 import 'package:pourpay/data/seed_products.dart';
@@ -146,4 +147,105 @@ void main() {
     expect(find.text('Checkout'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('QRIS sandbox success saves only after simulated webhook', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final cart = CartProvider()..addProduct(seedProducts.first);
+    final transactions = _RecordingTransactionProvider();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<CartProvider>.value(value: cart),
+          ChangeNotifierProvider<TransactionProvider>.value(
+            value: transactions,
+          ),
+        ],
+        child: const MaterialApp(home: CheckoutScreen()),
+      ),
+    );
+
+    await tester.tap(find.text('QRIS'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mulai Simulasi QRIS'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.text('Provider: Midtrans Sandbox'), findsOneWidget);
+    expect(find.text('Midtrans Sandbox'), findsOneWidget);
+    expect(find.text('DEMO • BUKAN QR'), findsOneWidget);
+    expect(transactions.savedTransactions, isEmpty);
+
+    await tester.tap(find.text('Simulasikan pembayaran berhasil'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+
+    expect(transactions.savedTransactions, hasLength(1));
+    expect(transactions.savedTransactions.single.paymentMethod, 'QRIS');
+    expect(transactions.savedTransactions.single.totalAmount, 18000);
+    expect(find.text('Pembayaran Berhasil'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('expired QRIS simulation is not saved and can be retried', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final cart = CartProvider()..addProduct(seedProducts.first);
+    final transactions = _RecordingTransactionProvider();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<CartProvider>.value(value: cart),
+          ChangeNotifierProvider<TransactionProvider>.value(
+            value: transactions,
+          ),
+        ],
+        child: const MaterialApp(home: CheckoutScreen()),
+      ),
+    );
+
+    await tester.tap(find.text('QRIS'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mulai Simulasi QRIS'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Simulasikan QRIS kedaluwarsa'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+
+    expect(find.text('QRIS Simulasi Kedaluwarsa'), findsOneWidget);
+    expect(transactions.savedTransactions, isEmpty);
+
+    await tester.tap(find.text('Buat simulasi QRIS baru'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('DEMO • BUKAN QR'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Tutup simulasi'));
+    await tester.pumpAndSettle();
+    expect(transactions.savedTransactions, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _RecordingTransactionProvider extends TransactionProvider {
+  final savedTransactions = <TransactionModel>[];
+
+  @override
+  Future<int> saveTransaction(TransactionModel transaction) async {
+    savedTransactions.add(transaction);
+    return 1;
+  }
 }

@@ -7,6 +7,7 @@ import '../core/currency_formatter.dart';
 import '../models/transaction_model.dart';
 import '../providers/cart_provider.dart';
 import '../providers/transaction_provider.dart';
+import '../widgets/qris_payment_dialog.dart';
 import 'receipt_success_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
@@ -38,7 +39,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     setState(() {});
   }
 
-  Future<void> _confirmPayment(CartProvider cart) async {
+  Future<void> _confirmPayment(CartProvider cart, {String? invoiceNo}) async {
     if (_isSaving) return;
     if (_paymentMethod == 'CASH' && _cashReceived < cart.subtotal) return;
 
@@ -49,6 +50,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       '0',
     );
     final invoice =
+        invoiceNo ??
         'PP-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-$suffix';
     final change = _paymentMethod == 'CASH'
         ? (_cashReceived - cart.subtotal)
@@ -104,62 +106,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   Future<void> _showQris(CartProvider cart) async {
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Pembayaran QRIS'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 180,
-                height: 180,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: AppColors.backgroundCream,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: AppColors.textMuted.withValues(alpha: 0.25),
-                  ),
-                ),
-                child: const Icon(
-                  Icons.qr_code_2,
-                  size: 120,
-                  color: AppColors.primaryEspresso,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                formatRupiah(cart.subtotal),
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Kembali'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accentTeal,
-              ),
-              onPressed: _isSaving
-                  ? null
-                  : () {
-                      Navigator.of(dialogContext).pop();
-                      _confirmPayment(cart);
-                    },
-              child: const Text('Konfirmasi Pembayaran QRIS Diterima'),
-            ),
-          ],
-        );
-      },
+    final now = DateTime.now();
+    final suffix = (now.millisecondsSinceEpoch % 10000).toString().padLeft(
+      4,
+      '0',
     );
+    final invoice =
+        'PP-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-$suffix';
+    final result = await showDialog<QrisPaymentResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) =>
+          QrisPaymentDialog(amount: cart.subtotal, orderId: invoice),
+    );
+    if (!mounted || result == null) return;
+    await _confirmPayment(cart, invoiceNo: result.orderId);
   }
 
   @override
@@ -323,6 +284,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     setState(() => _paymentMethod = selection.first);
                   },
                 ),
+                if (_paymentMethod == 'QRIS') ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Mode simulasi lokal; tidak terhubung ke payment gateway.',
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                  ),
+                ],
                 if (_paymentMethod == 'CASH') ...[
                   const SizedBox(height: 12),
                   TextField(
@@ -401,7 +369,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           )
                         : Text(
                             _paymentMethod == 'QRIS'
-                                ? 'Konfirmasi Pembayaran QRIS'
+                                ? 'Mulai Simulasi QRIS'
                                 : 'Bayar',
                             style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
