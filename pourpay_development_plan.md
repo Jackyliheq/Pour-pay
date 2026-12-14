@@ -1,12 +1,9 @@
 # PourPay — Point of Sale (POS) Development Plan
 
-> **Scope update:** Target deployment is Flutter Web on Vercel, with Supabase
-> Auth/PostgreSQL and local SQLite/IndexedDB for offline use. The agreed
-> payment gateway is Midtrans Sandbox only. The current implementation status
-> and decisions are documented in [plan_backend.md](./plan_backend.md),
-> [plan_database.md](./plan_database.md), and [plan-payment.md](./plan-payment.md).
-> This is the original UI blueprint; its static QRIS, hard-delete, and
-> local-only descriptions are superseded by those plans.
+> **Scope update — canceled:** Vercel, Supabase, and Midtrans integration have
+> been canceled and removed. PourPay currently runs as a local-only POS with
+> cash checkout. This document is retained as an original historical blueprint;
+> its QRIS and cloud-deployment sections are not active requirements.
 
 ## 1. Project Overview & Product Philosophy
 * **App Name:** PourPay

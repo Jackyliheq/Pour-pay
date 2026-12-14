@@ -15,11 +15,9 @@ import 'package:pourpay/database/database_helper.dart';
 import 'package:pourpay/models/product_model.dart';
 import 'package:pourpay/main.dart';
 import 'package:pourpay/providers/cart_provider.dart';
-import 'package:pourpay/providers/auth_provider.dart';
 import 'package:pourpay/providers/cashier_provider.dart';
 import 'package:pourpay/providers/product_provider.dart';
 import 'package:pourpay/providers/transaction_provider.dart';
-import 'package:pourpay/providers/sync_provider.dart';
 import 'package:pourpay/screens/checkout_screen.dart';
 import 'package:pourpay/screens/receipt_success_screen.dart';
 import 'package:pourpay/widgets/product_card.dart';
@@ -95,7 +93,7 @@ void main() {
   });
 
   test(
-    'SQLite v6 migrates stable IDs, payment status and sync outboxes',
+    'SQLite v6 retains local product, transaction and cashier data',
     () async {
       final database = DatabaseHelper.instance;
       final db = await database.database;
@@ -117,12 +115,7 @@ void main() {
       );
       expect(
         transactionColumns.map((column) => column['name']),
-        containsAll(['client_uuid', 'sync_operation_id', 'payment_status']),
-      );
-      expect(await db.rawQuery('PRAGMA table_info(sync_outbox)'), isNotEmpty);
-      expect(
-        await db.rawQuery('PRAGMA table_info(product_sync_outbox)'),
-        isNotEmpty,
+        containsAll(['customer_age', 'cashier_id', 'cashier_name']),
       );
       expect(
         indexes.map((index) => index['name']),
@@ -140,10 +133,10 @@ void main() {
     expect(provider.errorMessage, isEmpty);
   });
 
-  test('cash transactions receive a durable idempotent outbox entry', () async {
+  test('cash transactions are saved locally without sync entries', () async {
     final database = DatabaseHelper.instance;
     await database.database;
-    final invoice = 'OUTBOX-${DateTime.now().microsecondsSinceEpoch}';
+    final invoice = 'LOCAL-${DateTime.now().microsecondsSinceEpoch}';
     final id = await database.saveTransaction(
       TransactionModel(
         invoiceNo: invoice,
@@ -156,7 +149,7 @@ void main() {
         items: [
           CartItemModel(
             product: ProductModel(
-              name: 'Kopi Outbox',
+              name: 'Kopi Lokal',
               category: 'Kopi',
               price: 18000,
               imagePath: '',
@@ -165,31 +158,16 @@ void main() {
         ],
       ),
     );
-    final pending = await database.getPendingTransactionSyncs();
-    final entry = pending.singleWhere(
-      (row) => (row['transaction']! as TransactionModel).id == id,
-    );
-    final transaction = entry['transaction']! as TransactionModel;
-    final operation = entry['operation']! as Map<String, Object?>;
-    expect(transaction.clientUuid, isNotEmpty);
-    expect(transaction.syncOperationId, operation['operation_id']);
-    expect(operation.keys, isNot(contains('payload_json')));
-
-    await database.markTransactionSynced(operation['operation_id']! as String);
     final saved = (await database.getTransactions(search: invoice)).single;
-    expect(saved.syncStatus, 'SYNCED');
-    expect(
-      (await database.getPendingTransactionSyncs()).where(
-        (row) => (row['transaction']! as TransactionModel).id == id,
-      ),
-      isEmpty,
-    );
+    expect(saved.id, id);
+    expect(saved.syncStatus, 'LOCAL');
+    expect(saved.syncOperationId, isNull);
   });
 
-  test('menu mutations are queued with a stable product UUID', () async {
+  test('menu mutations stay local without product sync entries', () async {
     final provider = ProductProvider();
     await provider.loadProducts();
-    final name = 'Menu Sync ${DateTime.now().microsecondsSinceEpoch}';
+    final name = 'Menu Lokal ${DateTime.now().microsecondsSinceEpoch}';
     await provider.addProduct(
       ProductModel(
         name: name,
@@ -199,101 +177,13 @@ void main() {
       ),
     );
     final product = provider.products.singleWhere((item) => item.name == name);
-    final pending = await DatabaseHelper.instance.getPendingProductSyncs();
-    final operation = pending.singleWhere(
-      (row) => row['client_uuid'] == product.clientUuid,
-    );
 
     expect(product.clientUuid, isNotEmpty);
-    expect(operation['operation_id'], isNotEmpty);
-    expect(operation.containsKey('image_path'), isTrue);
-    expect(operation.containsKey('payload_json'), isFalse);
+    expect(
+      (await DatabaseHelper.instance.getProducts(search: name)).single.id,
+      product.id,
+    );
   });
-
-  test(
-    'remote transactions upsert idempotently without entering the outbox',
-    () async {
-      final database = DatabaseHelper.instance;
-      await database.database;
-      final invoice = 'REMOTE-${DateTime.now().microsecondsSinceEpoch}';
-      final remote = TransactionModel(
-        clientUuid: '123e4567-e89b-42d3-a456-426614174000',
-        invoiceNo: invoice,
-        orderType: 'TAKEAWAY',
-        totalAmount: 18000,
-        paymentMethod: 'CASH',
-        paymentStatus: 'paid',
-        cashReceived: 18000,
-        createdAt: DateTime.now().toUtc().toIso8601String(),
-        syncStatus: 'SYNCED',
-        items: [
-          CartItemModel(
-            product: ProductModel(
-              name: 'Remote Kopi',
-              category: 'Kopi',
-              price: 18000,
-              imagePath: '',
-            ),
-          ),
-        ],
-      );
-
-      await database.upsertSyncedTransaction(remote);
-      await database.upsertSyncedTransaction(remote);
-
-      final saved = await database.getTransactions(search: invoice);
-      expect(saved, hasLength(1));
-      expect(saved.single.syncStatus, 'SYNCED');
-      final pending = await database.getPendingTransactionSyncs();
-      expect(
-        pending.where(
-          (entry) =>
-              (entry['transaction']! as TransactionModel).clientUuid ==
-              remote.clientUuid,
-        ),
-        isEmpty,
-      );
-    },
-  );
-
-  test(
-    'pending QRIS is excluded from revenue until backend marks it paid',
-    () async {
-      final database = DatabaseHelper.instance;
-      await database.database;
-      final provider = TransactionProvider(database: database);
-      await provider.loadTransactions();
-      final previousQrisRevenue = provider.todayQris;
-      final invoice = 'QRIS-PENDING-${DateTime.now().microsecondsSinceEpoch}';
-      final id = await database.saveTransaction(
-        TransactionModel(
-          invoiceNo: invoice,
-          orderType: 'TAKEAWAY',
-          totalAmount: 18000,
-          paymentMethod: 'QRIS',
-          paymentStatus: 'pending',
-          paymentId: '00000000-0000-4000-8000-000000000001',
-          syncStatus: 'SYNCED',
-          createdAt: DateTime.now().toIso8601String(),
-          items: [
-            CartItemModel(
-              product: ProductModel(
-                name: 'Kopi QRIS',
-                category: 'Kopi',
-                price: 18000,
-                imagePath: '',
-              ),
-            ),
-          ],
-        ),
-      );
-
-      await provider.loadTransactions();
-      expect(provider.todayQris, previousQrisRevenue);
-      await provider.updateLocalPaymentStatus(id, 'paid');
-      expect(provider.todayQris, previousQrisRevenue + 18000);
-    },
-  );
 
   test('CashierProvider persists the selected profile in SQLite', () async {
     final provider = CashierProvider();
@@ -498,25 +388,14 @@ void main() {
     final cashiers = CashierProvider();
     await cashiers.loadCashiers();
     final transactions = _CapturingTransactionProvider();
-    final auth = AuthProvider(backendEnabled: false);
-    final sync = SyncProvider(
-      auth: auth,
-      database: DatabaseHelper.instance,
-      transactions: transactions,
-      products: ProductProvider(),
-    );
-    addTearDown(auth.dispose);
-    addTearDown(sync.dispose);
     await tester.pumpWidget(
       MultiProvider(
         providers: [
-          ChangeNotifierProvider<AuthProvider>.value(value: auth),
           ChangeNotifierProvider<CartProvider>.value(value: cart),
           ChangeNotifierProvider<CashierProvider>.value(value: cashiers),
           ChangeNotifierProvider<TransactionProvider>.value(
             value: transactions,
           ),
-          ChangeNotifierProvider<SyncProvider>.value(value: sync),
         ],
         child: const MaterialApp(home: CheckoutScreen()),
       ),

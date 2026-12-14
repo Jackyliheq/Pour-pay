@@ -6,12 +6,9 @@ import 'package:provider/provider.dart';
 import '../core/app_colors.dart';
 import '../core/currency_formatter.dart';
 import '../providers/cart_provider.dart';
-import '../providers/auth_provider.dart';
 import '../providers/cashier_provider.dart';
 import '../providers/product_provider.dart';
-import '../providers/sync_provider.dart';
 import '../widgets/cashier_profile_switcher.dart';
-import '../widgets/account_menu.dart';
 import '../widgets/coffee_variant_sheet.dart';
 import '../widgets/product_card.dart';
 import 'checkout_screen.dart';
@@ -51,8 +48,6 @@ class _CashierScreenState extends State<CashierScreen> {
     final productProvider = context.watch<ProductProvider>();
     final cart = context.watch<CartProvider>();
     final activeCashier = context.watch<CashierProvider>().activeCashier;
-    final auth = context.watch<AuthProvider>();
-    final sync = context.watch<SyncProvider>();
     final products = productProvider.filteredProducts(
       search: _searchController.text,
       category: _category,
@@ -68,7 +63,7 @@ class _CashierScreenState extends State<CashierScreen> {
             Text(
               activeCashier == null
                   ? 'Coffee & Snack POS'
-                  : 'Coffee & Snack POS • Kasir: ${auth.role == 'cashier' ? auth.cashierName ?? activeCashier.name : activeCashier.name}',
+                  : 'Coffee & Snack POS • Kasir: ${activeCashier.name}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -81,7 +76,6 @@ class _CashierScreenState extends State<CashierScreen> {
         ),
         toolbarHeight: 68,
         actions: const [
-          AccountMenu(),
           Padding(
             padding: EdgeInsets.only(right: 12),
             child: Center(child: CashierProfileSwitcher()),
@@ -94,17 +88,6 @@ class _CashierScreenState extends State<CashierScreen> {
           children: [
             Column(
               children: [
-                if (sync.isSyncing) const LinearProgressIndicator(minHeight: 2),
-                if (sync.errorMessage.isNotEmpty)
-                  MaterialBanner(
-                    content: Text(sync.errorMessage),
-                    actions: [
-                      TextButton(
-                        onPressed: sync.isSyncing ? null : sync.syncPending,
-                        child: const Text('Coba lagi'),
-                      ),
-                    ],
-                  ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                   child: TextField(

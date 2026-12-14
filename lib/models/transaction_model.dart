@@ -18,7 +18,7 @@ class TransactionModel {
     this.changeAmount = 0,
     this.cashierId,
     this.cashierName = '',
-    this.syncStatus = 'PENDING',
+    this.syncStatus = 'LOCAL',
     required this.createdAt,
     this.items = const [],
   });
@@ -87,7 +87,7 @@ class TransactionModel {
       changeAmount: map['change_amount'] as int? ?? 0,
       cashierId: map['cashier_id'] as int?,
       cashierName: map['cashier_name'] as String? ?? '',
-      syncStatus: map['sync_status'] as String? ?? 'PENDING',
+      syncStatus: map['sync_status'] as String? ?? 'LOCAL',
       createdAt: map['created_at'] as String,
       items: items,
     );

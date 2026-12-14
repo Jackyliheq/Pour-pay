@@ -52,11 +52,6 @@ class TransactionProvider extends ChangeNotifier {
     return id;
   }
 
-  Future<void> updateLocalPaymentStatus(int id, String status) async {
-    await _database.updateLocalPaymentStatus(id, status);
-    await loadTransactions();
-  }
-
   int get todayRevenue {
     final today = DateTime.now();
     final prefix =

@@ -1,31 +1,29 @@
 # Rencana Backend PourPay
 
-## Status Implementasi
+> **Dibatalkan:** PourPay kembali ke aplikasi lokal tanpa Vercel, Supabase,
+> login cloud, sinkronisasi, atau Midtrans. Dokumen ini hanya catatan historis;
+> jangan gunakan sebagai status implementasi terkini.
 
-Fondasi backend telah ditambahkan ke repository, tetapi belum diprovisikan atau
-dideploy. Tidak ada project Supabase/Vercel atau kredensial Sandbox yang
-tersedia di lingkungan kerja ini. Karena itu login cloud, sinkronisasi nyata,
-webhook Midtrans, backup, dan deployment belum bisa diuji end-to-end.
+## Status saat dibatalkan
 
-| Area | Status |
+Implementasi backend yang dijelaskan di bawah ini telah dihapus dari
+repository. Project Supabase/Vercel dan kredensial Sandbox tidak pernah
+dikonfigurasi, sehingga alur cloud tidak pernah diuji end-to-end.
+
+| Area | Status pada kode sebelum rollback |
 | --- | --- |
-| Vercel TypeScript Functions | Route dan validasi dasar tersedia |
-| Supabase Auth/PostgreSQL | Cookie session dan migration SQL tersedia |
-| Cashier accounts | Route owner-only untuk membuat akun dan profil kasir tersedia |
-| Produk | Outbox lokal, push/pull, soft delete, dan unggah menu manual tersedia |
-| Penjualan tunai | Outbox lokal idempoten dan pull riwayat server tersedia |
-| Midtrans QRIS | Sandbox-only; QR, polling, cancel, webhook, dan verifikasi server tersedia; belum dicoba dengan merchant |
-| Retensi nama/umur pelanggan | Pembersihan lokal dan scheduled function tersedia; backup belum dikonfigurasi |
-| Impor data lama | Belum tersedia; origin Chrome yang berisi database resmi belum dikonfirmasi |
-| Gambar produk khusus | Upload Storage belum tersedia; referensi asset bawaan dapat disinkronkan |
-| Deployment dan operasional | Belum dilakukan |
+| Vercel TypeScript Functions | Pernah ada; sekarang dihapus |
+| Supabase Auth/PostgreSQL | Pernah ada; migration dan integrasi sekarang dihapus |
+| Cashier accounts | Route pernah ada; sekarang dihapus |
+| Produk dan transaksi | Sinkronisasi pernah ada; sekarang dihapus |
+| Midtrans QRIS | Integrasi Sandbox pernah ada; sekarang dihapus |
+| Retensi nama/umur pelanggan | Cron pernah ada; pembersihan lokal tetap aktif |
+| Deployment dan operasional | Tidak pernah dilakukan |
 
-QRIS hanya aktif jika aplikasi dibangun dengan backend diaktifkan dan pengguna
-masuk. Penjualan tunai tetap bisa disimpan lokal saat offline. Database browser
-tetap terikat pada origin (scheme, host, port); perubahan origin tidak memindah
-IndexedDB secara otomatis.
+Checkout saat ini hanya mendukung tunai lokal. Data lokal tetap menggunakan
+SQLite/IndexedDB dan tidak dikirim ke layanan cloud.
 
-## Tujuan dan keputusan yang disepakati
+## Tujuan dan keputusan lama (tidak aktif)
 
 - Satu outlet.
 - Vercel untuk Flutter Web dan TypeScript Functions.
@@ -58,7 +56,7 @@ Function memvalidasi sesi, role, dan input sebelum mengakses database. Tabel
 Supabase mengaktifkan RLS dan tidak memberikan akses tabel langsung ke role
 `anon`/`authenticated`; operasi database backend menggunakan service role.
 
-## Endpoint yang tersedia
+## Endpoint sebelum rollback (semuanya telah dihapus)
 
 | Endpoint | Fungsi |
 | --- | --- |
@@ -83,7 +81,7 @@ Job cron harian membersihkan nama/umur pelanggan yang melewati 365 hari pada
 database aktif. Aplikasi juga melakukan pembersihan lokal saat membuka database.
 Kebijakan salinan backup tetap harus dikonfigurasi dan disepakati.
 
-## Cara deploy yang direncanakan
+## Rencana deployment lama (dibatalkan; jangan diikuti)
 
 1. Buat project Supabase dan terapkan
    `supabase/migrations/202612140001_initial_schema.sql`.

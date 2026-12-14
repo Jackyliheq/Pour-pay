@@ -31,15 +31,6 @@ class ReceiptSuccessScreen extends StatelessWidget {
                     ?.copyWith(fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 24),
-              if (transaction.paymentMethod == 'CASH' &&
-                  transaction.syncStatus != 'SYNCED')
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: Text(
-                    'Transaksi tersimpan di perangkat dan akan disinkronkan saat online.',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
               Card(
                 margin: EdgeInsets.zero,
                 child: Padding(

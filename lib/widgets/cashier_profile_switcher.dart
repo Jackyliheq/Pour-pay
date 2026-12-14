@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 
 import '../core/app_colors.dart';
 import '../providers/cart_provider.dart';
-import '../providers/auth_provider.dart';
 import '../providers/cashier_provider.dart';
 
 class CashierProfileSwitcher extends StatelessWidget {
@@ -14,20 +13,6 @@ class CashierProfileSwitcher extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CashierProvider>();
-    final auth = context.watch<AuthProvider>();
-    if (auth.role == 'cashier') {
-      return Tooltip(
-        message: 'Kasir masuk: ${auth.cashierName ?? auth.email}',
-        child: Chip(
-          avatar: const Icon(Icons.person_outline, size: 18),
-          label: Text(
-            auth.cashierName ?? 'Kasir',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      );
-    }
     final hasOpenOrder = context.watch<CartProvider>().items.isNotEmpty;
     final activeName = provider.activeCashier?.name ?? 'Pilih kasir';
     final enabled = !provider.isLoading && !hasOpenOrder;

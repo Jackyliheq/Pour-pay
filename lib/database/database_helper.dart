@@ -106,7 +106,7 @@ class DatabaseHelper {
         change_amount INTEGER,
         cashier_id INTEGER REFERENCES cashiers(id) ON DELETE SET NULL,
         cashier_name TEXT NOT NULL DEFAULT '',
-        sync_status TEXT DEFAULT 'PENDING',
+        sync_status TEXT DEFAULT 'LOCAL',
         client_uuid TEXT NOT NULL UNIQUE,
         sync_operation_id TEXT,
         payment_id TEXT,
@@ -129,8 +129,6 @@ class DatabaseHelper {
       )
     ''');
     await _createCashierTables(db);
-    await _createSyncOutbox(db);
-    await _createProductSyncOutbox(db);
     await _createIndexesAndTriggers(db);
 
     for (final product in seedProducts) {
@@ -195,7 +193,6 @@ class DatabaseHelper {
           whereArgs: [transaction['id']],
         );
       }
-      await _createSyncOutbox(db);
       await db.execute(
         'CREATE UNIQUE INDEX idx_product_client_uuid ON products(client_uuid)',
       );
@@ -204,39 +201,7 @@ class DatabaseHelper {
         'ON transactions(client_uuid)',
       );
     }
-    if (oldVersion < 6) {
-      await _createProductSyncOutbox(db);
-    }
     await _createIndexesAndTriggers(db);
-  }
-
-  Future<void> _createSyncOutbox(DatabaseExecutor db) async {
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS sync_outbox (
-        operation_id TEXT PRIMARY KEY,
-        entity_type TEXT NOT NULL CHECK (entity_type = 'transaction'),
-        entity_id INTEGER NOT NULL,
-        created_at TEXT NOT NULL,
-        attempt_count INTEGER NOT NULL DEFAULT 0,
-        last_error TEXT,
-        FOREIGN KEY (entity_id) REFERENCES transactions(id) ON DELETE CASCADE,
-        UNIQUE (entity_type, entity_id)
-      )
-    ''');
-  }
-
-  Future<void> _createProductSyncOutbox(DatabaseExecutor db) async {
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS product_sync_outbox (
-        operation_id TEXT PRIMARY KEY,
-        product_id INTEGER NOT NULL,
-        created_at TEXT NOT NULL,
-        attempt_count INTEGER NOT NULL DEFAULT 0,
-        last_error TEXT,
-        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-        UNIQUE (product_id)
-      )
-    ''');
   }
 
   Future<void> _createIndexesAndTriggers(DatabaseExecutor db) async {
@@ -415,373 +380,64 @@ class DatabaseHelper {
   Future<int> insertProduct(ProductModel product) async {
     final db = await database;
     final clientUuid = product.clientUuid ?? _uuid.v4();
-    return db.transaction((txn) async {
-      final id = await txn.insert(
-        'products',
-        {
-          ...product.toMap(),
-          'client_uuid': clientUuid,
-          'created_at': product.createdAt ?? DateTime.now().toIso8601String(),
-        }..remove('id'),
-      );
-      await _queueProductSync(txn, id);
-      return id;
-    });
+    return db.insert(
+      'products',
+      {
+        ...product.toMap(),
+        'client_uuid': clientUuid,
+        'created_at': product.createdAt ?? DateTime.now().toIso8601String(),
+      }..remove('id'),
+    );
   }
 
   Future<int> updateProduct(ProductModel product) async {
     final db = await database;
-    return db.transaction((txn) async {
-      final updated = await txn.update(
-        'products',
-        product.toMap()..remove('id'),
-        where: 'id = ?',
-        whereArgs: [product.id],
-      );
-      if (updated > 0) await _queueProductSync(txn, product.id!);
-      return updated;
-    });
+    return db.update(
+      'products',
+      product.toMap()..remove('id'),
+      where: 'id = ?',
+      whereArgs: [product.id],
+    );
   }
 
   Future<int> archiveProduct(int id, {required String archivedAt}) async {
     final db = await database;
-    return db.transaction((txn) async {
-      final updated = await txn.update(
-        'products',
-        {'deleted_at': archivedAt},
-        where: 'id = ? AND deleted_at IS NULL',
-        whereArgs: [id],
-      );
-      if (updated > 0) await _queueProductSync(txn, id);
-      return updated;
-    });
+    return db.update(
+      'products',
+      {'deleted_at': archivedAt},
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [id],
+    );
   }
 
   Future<int> restoreProduct(int id) async {
     final db = await database;
-    return db.transaction((txn) async {
-      final updated = await txn.update(
-        'products',
-        {'deleted_at': null},
-        where: 'id = ? AND deleted_at IS NOT NULL',
-        whereArgs: [id],
-      );
-      if (updated > 0) await _queueProductSync(txn, id);
-      return updated;
-    });
-  }
-
-  Future<void> _queueProductSync(DatabaseExecutor txn, int productId) async {
-    await txn.insert('product_sync_outbox', {
-      'operation_id': _uuid.v4(),
-      'product_id': productId,
-      'created_at': DateTime.now().toUtc().toIso8601String(),
-      'attempt_count': 0,
-      'last_error': null,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
-
-  Future<List<Map<String, Object?>>> getPendingProductSyncs() async {
-    final db = await database;
-    final rows = await db.rawQuery('''
-      SELECT products.*, product_sync_outbox.operation_id as operation_id
-      FROM product_sync_outbox
-      JOIN products ON products.id = product_sync_outbox.product_id
-      ORDER BY product_sync_outbox.created_at
-      LIMIT 100
-    ''');
-    return rows;
-  }
-
-  Future<void> queueAllProductsForSync() async {
-    final db = await database;
-    await db.transaction((txn) async {
-      final products = await txn.query('products', columns: ['id']);
-      for (final product in products) {
-        await _queueProductSync(txn, product['id']! as int);
-      }
-    });
-  }
-
-  Future<void> markProductSynced(int productId, String operationId) async {
-    final db = await database;
-    await db.delete(
-      'product_sync_outbox',
-      where: 'product_id = ? AND operation_id = ?',
-      whereArgs: [productId, operationId],
-    );
-  }
-
-  Future<void> markProductSyncFailed(int productId, String operationId) async {
-    final db = await database;
-    await db.rawUpdate(
-      'UPDATE product_sync_outbox SET attempt_count = attempt_count + 1, '
-      'last_error = ? WHERE product_id = ? AND operation_id = ?',
-      ['sync_failed', productId, operationId],
-    );
-  }
-
-  Future<void> upsertSyncedProduct(ProductModel product) async {
-    final clientUuid = product.clientUuid;
-    if (clientUuid == null) {
-      throw ArgumentError('Remote product requires a stable client UUID.');
-    }
-    final db = await database;
-    final existing = await db.query(
+    return db.update(
       'products',
-      where: 'client_uuid = ?',
-      whereArgs: [clientUuid],
-      limit: 1,
+      {'deleted_at': null},
+      where: 'id = ? AND deleted_at IS NOT NULL',
+      whereArgs: [id],
     );
-    if (existing.isNotEmpty) {
-      final pending = await db.query(
-        'product_sync_outbox',
-        columns: ['product_id'],
-        where: 'product_id = ?',
-        whereArgs: [existing.single['id']],
-        limit: 1,
-      );
-      if (pending.isNotEmpty) return;
-    }
-    final values = {
-      ...product.toMap(),
-      'client_uuid': clientUuid,
-      'created_at': product.createdAt ?? DateTime.now().toIso8601String(),
-    }..remove('id');
-    if (existing.isEmpty) {
-      await db.insert('products', values);
-    } else {
-      if (!product.isAsset && product.imagePath.isEmpty) {
-        values['image_path'] = existing.single['image_path'];
-        values['is_asset'] = existing.single['is_asset'];
-      }
-      await db.update(
-        'products',
-        values,
-        where: 'id = ?',
-        whereArgs: [existing.single['id']],
-      );
-    }
   }
 
   Future<int> saveTransaction(TransactionModel transaction) async {
     _validateTransaction(transaction);
     final db = await database;
     return db.transaction((txn) async {
-      final operationId = transaction.paymentMethod == 'CASH'
-          ? transaction.syncOperationId ?? _uuid.v4()
-          : transaction.syncOperationId;
       final clientUuid = transaction.clientUuid ?? _uuid.v4();
       final transactionId = await txn.insert(
         'transactions',
         {
           ...transaction.toMap(),
           'client_uuid': clientUuid,
-          'sync_operation_id': operationId,
-          'sync_status': transaction.paymentMethod == 'CASH'
-              ? 'PENDING'
-              : transaction.syncStatus,
+          'sync_operation_id': null,
+          'sync_status': 'LOCAL',
         }..remove('id'),
       );
       for (final item in transaction.items) {
         await txn.insert('transaction_items', item.toMap(transactionId));
       }
-      if (operationId != null) {
-        await txn.insert('sync_outbox', {
-          'operation_id': operationId,
-          'entity_type': 'transaction',
-          'entity_id': transactionId,
-          'created_at': DateTime.now().toUtc().toIso8601String(),
-        });
-      }
       return transactionId;
-    });
-  }
-
-  Future<List<Map<String, Object?>>> getPendingTransactionSyncs({
-    int limit = 100,
-  }) async {
-    final db = await database;
-    final pending = await db.query(
-      'sync_outbox',
-      orderBy: 'created_at',
-      limit: limit,
-    );
-    final result = <Map<String, Object?>>[];
-    for (final operation in pending) {
-      final transactionId = operation['entity_id'] as int;
-      final rows = await db.query(
-        'transactions',
-        where: 'id = ?',
-        whereArgs: [transactionId],
-        limit: 1,
-      );
-      if (rows.isEmpty) continue;
-      final itemRows = await db.query(
-        'transaction_items',
-        where: 'transaction_id = ?',
-        whereArgs: [transactionId],
-      );
-      result.add({
-        'operation': operation,
-        'transaction': TransactionModel.fromMap(
-          rows.single,
-          items: itemRows.map(CartItemModel.fromTransactionMap).toList(),
-        ),
-      });
-    }
-    return result;
-  }
-
-  Future<void> markTransactionSynced(String operationId) async {
-    final db = await database;
-    await db.transaction((txn) async {
-      final operations = await txn.query(
-        'sync_outbox',
-        columns: ['entity_id'],
-        where: 'operation_id = ?',
-        whereArgs: [operationId],
-        limit: 1,
-      );
-      if (operations.isEmpty) return;
-      await txn.update(
-        'transactions',
-        {'sync_status': 'SYNCED'},
-        where: 'id = ?',
-        whereArgs: [operations.single['entity_id']],
-      );
-      await txn.delete(
-        'sync_outbox',
-        where: 'operation_id = ?',
-        whereArgs: [operationId],
-      );
-    });
-  }
-
-  Future<void> markTransactionSyncFailed(String operationId) async {
-    final db = await database;
-    await db.transaction((txn) async {
-      final operations = await txn.query(
-        'sync_outbox',
-        columns: ['entity_id'],
-        where: 'operation_id = ?',
-        whereArgs: [operationId],
-        limit: 1,
-      );
-      if (operations.isEmpty) return;
-      await txn.rawUpdate(
-        'UPDATE sync_outbox SET attempt_count = attempt_count + 1, '
-        'last_error = ? WHERE operation_id = ?',
-        ['sync_failed', operationId],
-      );
-      await txn.update(
-        'transactions',
-        {'sync_status': 'ERROR'},
-        where: 'id = ?',
-        whereArgs: [operations.single['entity_id']],
-      );
-    });
-  }
-
-  Future<void> updateLocalPaymentStatus(
-    int transactionId,
-    String status,
-  ) async {
-    const supported = {'pending', 'paid', 'expired', 'failed', 'cancelled'};
-    if (!supported.contains(status)) {
-      throw ArgumentError.value(status, 'status', 'Payment status is invalid.');
-    }
-    final db = await database;
-    await db.update(
-      'transactions',
-      {'payment_status': status},
-      where: 'id = ? AND payment_method = ?',
-      whereArgs: [transactionId, 'QRIS'],
-    );
-  }
-
-  Future<List<TransactionModel>> getPendingQrisTransactions() async {
-    final db = await database;
-    final rows = await db.query(
-      'transactions',
-      where: "payment_method = 'QRIS' AND payment_status = 'pending' AND payment_id IS NOT NULL",
-      orderBy: 'created_at',
-    );
-    final pending = <TransactionModel>[];
-    for (final row in rows) {
-      final items = await db.query(
-        'transaction_items',
-        where: 'transaction_id = ?',
-        whereArgs: [row['id']],
-      );
-      pending.add(
-        TransactionModel.fromMap(
-          row,
-          items: items.map(CartItemModel.fromTransactionMap).toList(),
-        ),
-      );
-    }
-
-    return pending;
-  }
-
-  Future<void> upsertSyncedTransaction(TransactionModel transaction) async {
-    final clientUuid = transaction.clientUuid;
-    if (clientUuid == null) {
-      throw ArgumentError('Remote transaction requires a stable client UUID.');
-    }
-    _validateTransaction(transaction);
-    final db = await database;
-    await db.transaction((txn) async {
-      final existing = await txn.query(
-        'transactions',
-        where: 'client_uuid = ?',
-        whereArgs: [clientUuid],
-        limit: 1,
-      );
-      if (existing.isNotEmpty) {
-        final localId = existing.single['id']! as int;
-        final pending = await txn.query(
-          'sync_outbox',
-          columns: ['operation_id'],
-          where: 'entity_id = ?',
-          whereArgs: [localId],
-          limit: 1,
-        );
-        if (pending.isNotEmpty) return;
-        await txn.update(
-          'transactions',
-          {
-            ...transaction.toMap(),
-            'cashier_id': existing.single['cashier_id'],
-            'sync_operation_id': existing.single['sync_operation_id'],
-            'sync_status': 'SYNCED',
-          }..remove('id'),
-          where: 'id = ?',
-          whereArgs: [localId],
-        );
-        await txn.delete(
-          'transaction_items',
-          where: 'transaction_id = ?',
-          whereArgs: [localId],
-        );
-        for (final item in transaction.items) {
-          await txn.insert('transaction_items', item.toMap(localId));
-        }
-        return;
-      }
-
-      final localId = await txn.insert(
-        'transactions',
-        {
-          ...transaction.toMap(),
-          'sync_status': 'SYNCED',
-          'sync_operation_id': null,
-        }..remove('id'),
-      );
-      for (final item in transaction.items) {
-        await txn.insert('transaction_items', item.toMap(localId));
-      }
     });
   }
 
@@ -819,12 +475,6 @@ class DatabaseHelper {
           transaction.changeAmount !=
               transaction.cashReceived - transaction.totalAmount) {
         throw ArgumentError('Nominal tunai atau kembalian tidak valid.');
-      }
-    } else if (transaction.paymentMethod == 'QRIS') {
-      if (transaction.cashReceived != 0 || transaction.changeAmount != 0) {
-        throw ArgumentError(
-          'Transaksi QRIS tidak boleh memiliki detail tunai.',
-        );
       }
     } else {
       throw ArgumentError('Metode pembayaran tidak dikenal.');

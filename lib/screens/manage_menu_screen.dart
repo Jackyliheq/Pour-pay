@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -7,8 +5,6 @@ import '../core/app_colors.dart';
 import '../core/currency_formatter.dart';
 import '../models/product_model.dart';
 import '../providers/product_provider.dart';
-import '../providers/auth_provider.dart';
-import '../providers/sync_provider.dart';
 import '../widgets/product_image.dart';
 import 'product_form_screen.dart';
 
@@ -59,9 +55,7 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
     );
     if (confirmed != true || !context.mounted) return;
     try {
-      final syncProvider = context.read<SyncProvider>();
       await context.read<ProductProvider>().archiveProduct(product);
-      unawaited(syncProvider.syncPending());
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Menu "${product.name}" diarsipkan')),
@@ -78,9 +72,7 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
     ProductModel product,
   ) async {
     try {
-      final syncProvider = context.read<SyncProvider>();
       await context.read<ProductProvider>().restoreProduct(product);
-      unawaited(syncProvider.syncPending());
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Menu "${product.name}" dipulihkan')),
@@ -111,10 +103,6 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ProductProvider>();
-    final auth = context.watch<AuthProvider>();
-    final canManage =
-        !auth.backendEnabled || !auth.isAuthenticated || auth.role == 'owner';
-    final sync = context.watch<SyncProvider>();
     final products = provider.filteredProducts(
       search: _searchController.text,
       category: _category,
@@ -123,7 +111,7 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Kelola Menu')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: provider.hasLoaded && canManage ? _openProductForm : null,
+        onPressed: provider.hasLoaded ? _openProductForm : null,
         backgroundColor: AppColors.accentAmber,
         foregroundColor: AppColors.surfaceWhite,
         icon: const Icon(Icons.add),
@@ -134,26 +122,6 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
       ),
       body: Column(
         children: [
-          if (auth.backendEnabled &&
-              auth.isAuthenticated &&
-              auth.role == 'owner')
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: OutlinedButton.icon(
-                onPressed: sync.isSyncing
-                    ? null
-                    : () => _confirmMenuUpload(context, provider),
-                icon: const Icon(Icons.cloud_upload_outlined),
-                label: const Text('Kirim menu perangkat ini ke server'),
-              ),
-            ),
-          if (auth.backendEnabled &&
-              auth.isAuthenticated &&
-              auth.role == 'cashier')
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Text('Menu hanya dapat diubah oleh owner.'),
-            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: TextField(
@@ -224,14 +192,6 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
                 ),
               ),
             ),
-          if (sync.errorMessage.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Text(
-                sync.errorMessage,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
           if (provider.isLoading) const LinearProgressIndicator(minHeight: 2),
           Expanded(
             child: provider.isLoading && provider.products.isEmpty
@@ -252,10 +212,7 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
                         margin: const EdgeInsets.only(bottom: 10),
                         child: InkWell(
                           borderRadius: BorderRadius.circular(16),
-                          onTap:
-                              product.id == null ||
-                                  !provider.hasLoaded ||
-                                  !canManage
+                          onTap: product.id == null || !provider.hasLoaded
                               ? null
                               : () => _openProductForm(product: product),
                           child: Padding(
@@ -330,20 +287,14 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
                                         value: product.isAvailable,
                                         onChanged:
                                             product.id == null ||
-                                                !provider.hasLoaded ||
-                                                !canManage
+                                                !provider.hasLoaded
                                             ? null
                                             : (_) async {
                                                 try {
-                                                  final syncProvider = context
-                                                      .read<SyncProvider>();
                                                   await provider
                                                       .toggleAvailability(
                                                         product,
                                                       );
-                                                  unawaited(
-                                                    syncProvider.syncPending(),
-                                                  );
                                                   if (!context.mounted) return;
                                                   ScaffoldMessenger.of(
                                                     context,
@@ -376,9 +327,7 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
                                       ? 'Arsipkan menu'
                                       : 'Pulihkan menu',
                                   onPressed:
-                                      product.id == null ||
-                                          !provider.hasLoaded ||
-                                          !canManage
+                                      product.id == null || !provider.hasLoaded
                                       ? null
                                       : () => product.deletedAt == null
                                             ? _confirmArchive(context, product)
@@ -403,39 +352,5 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
         ],
       ),
     );
-  }
-
-  Future<void> _confirmMenuUpload(
-    BuildContext context,
-    ProductProvider provider,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Kirim menu ke server?'),
-        content: Text(
-          '${provider.products.length} menu dari database lokal akan digabungkan ke server. Data lokal tidak dihapus. Gambar khusus perangkat ini tidak ikut diunggah.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Kirim menu'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-    try {
-      await context.read<SyncProvider>().uploadLocalMenu();
-    } catch (error) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Menu belum tersinkron: $error')));
-    }
   }
 }

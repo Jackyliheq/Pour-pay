@@ -1,16 +1,18 @@
 # Rencana Database PourPay
 
-## Status
+> **Dibatalkan:** Database aktif sekarang hanya SQLite/IndexedDB lokal. Skema
+> Supabase dan sinkronisasi cloud yang dibahas di dokumen ini tidak ada lagi
+> dalam implementasi. Dokumen ini disimpan sebagai catatan historis.
 
-PourPay sekarang memiliki dua lapisan penyimpanan:
+## Status saat dibatalkan
+
+Pada saat rencana cloud dibatalkan, PourPay memiliki dua lapisan penyimpanan:
 
 1. **SQLite lokal versi 6** untuk menu, transaksi, kasir lokal, pengaturan, dan
    operasi offline. Pada web, SQLite menggunakan IndexedDB dan terikat pada
    origin browser.
-2. **Skema PostgreSQL Supabase** telah ditulis dalam migration SQL sebagai
-   fondasi cloud, tetapi migration belum diterapkan ke project Supabase nyata.
-   Belum ada data lama yang diimpor atau sinkronisasi cloud yang diuji
-   end-to-end.
+2. Skema PostgreSQL Supabase pernah disiapkan, tetapi tidak pernah diterapkan;
+   seluruh migration dan kode terkait sudah dihapus.
 
 Database aplikasi bukan tabel pelanggan terpisah. Data pelanggan hanya nama dan
 umur dalam tahun penuh (opsional) yang melekat pada transaksi. Tidak ada
@@ -27,15 +29,13 @@ tanggal lahir, nomor telepon, atau email pelanggan.
 | `transaction_items` | Snapshot nama produk, varian, harga, jumlah, dan subtotal saat penjualan |
 | `cashiers` | Profil shift lokal; profil aktif disimpan pada pengaturan |
 | `app_settings` | Pengaturan lokal dan kasir yang sedang bertugas |
-| `sync_outbox` | ID operasi tunai yang menunggu sinkronisasi; tidak menyimpan salinan payload pelanggan |
-| `product_sync_outbox` | Produk lokal yang menunggu push ke server |
 
-UUID client memisahkan identitas lintas perangkat dari integer ID SQLite.
-Pembayaran QRIS menyimpan ID pembayaran dan status lokal supaya status server
-dapat direkonsiliasi setelah koneksi pulih. Produk yang sudah digunakan
+Skema SQLite versi 6 masih memiliki beberapa kolom dan tabel legacy untuk
+menjaga kompatibilitas data yang sudah tersimpan. Aplikasi lokal tidak lagi
+membuat antrean sync atau memproses pembayaran QRIS. Produk yang sudah digunakan
 transaksi diarsipkan, bukan dihapus.
 
-### Supabase PostgreSQL
+### Skema Supabase lama (migration telah dihapus)
 
 Migration
 `supabase/migrations/202612140001_initial_schema.sql` mendefinisikan:
@@ -54,9 +54,8 @@ Migration
 Migration juga menyiapkan bucket privat `product-images`; upload file gambar
 dan integrasi bucket belum diterapkan.
 
-Tidak ada tabel profil pelanggan lintas transaksi. `cashier_name_snapshot`
-mempertahankan label kasir yang bertugas pada penjualan meskipun profil
-berubah. `created_by` menyimpan identitas akun operator.
+Tidak ada tabel profil pelanggan lintas transaksi. Nama dan umur pelanggan
+disimpan pada snapshot transaksi dan dihapus secara lokal sesuai masa retensi.
 
 ## Aturan integritas dan privasi
 
@@ -66,52 +65,39 @@ berubah. `created_by` menyimpan identitas akun operator.
 - Nomor meja terpisah dari data pelanggan, sehingga retensi tidak menghapusnya.
 - Bersihkan nama dan umur saat transaksi lebih tua dari 365 hari. Pertahankan
   invoice, nominal, metode pembayaran, item, dan atribusi kasir.
-- Retensi dijalankan saat database lokal dibuka dan melalui Vercel Cron untuk
-  database server aktif. Kebijakan backup belum diputuskan; salinan backup bisa
-  tetap menyimpan data lama sampai kebijakan eksplisit diterapkan.
+- Retensi dijalankan saat database lokal dibuka. Tidak ada database server atau
+  job retensi cloud aktif.
 - Harga, total, uang tunai, subtotal, dan jumlah disimpan sebagai integer;
   validasi memastikan jumlah item konsisten dengan total.
 - Produk yang sudah dipakai transaksi memakai soft delete. Item transaksi
   menyimpan snapshot nama dan harga agar struk historis tidak berubah.
-- `client_uuid`, invoice, dan operasi sync mencegah duplikasi saat retry.
-- Supabase mengaktifkan RLS dan mencabut akses langsung tabel dari
-  `anon`/`authenticated`. Function server menggunakan service-role key; key itu
-  tidak boleh masuk Flutter atau repository.
+- UUID lokal membantu mempertahankan identitas data yang sudah tersimpan.
 - Jangan menyimpan password mentah, nomor kartu, CVV, atau secret gateway di
   database aplikasi.
 
-## Sinkronisasi yang sudah dibangun
+## Sinkronisasi cloud lama (kode telah dihapus; catatan historis)
 
-- Penjualan tunai tersimpan lokal dan membuat baris `sync_outbox`; retry memakai
-  operation UUID yang sama untuk mencegah transaksi ganda.
-- Mutasi menu membuat entri `product_sync_outbox`; push/pull menu berjalan
-  setelah autentikasi. Tombol owner dapat mengantrekan ulang menu lokal.
-- API menarik hingga 500 transaksi terbaru per siklus. Pagination dan impor
-  histori penuh belum tersedia.
-- Transaksi lokal dengan operasi yang masih pending tidak ditimpa oleh data
-  hasil pull. Transaksi remote disimpan secara idempoten berdasarkan UUID
-  client.
-- QRIS dibuat online melalui backend, dan status hanya dapat berubah melalui
-  respons backend/Midtrans; transaksi pending belum dihitung sebagai omzet.
-- Menu/server/cloud tidak akan menggantikan database lama otomatis. Perubahan
-  port, host, domain, atau skema browser dapat menunjuk ke IndexedDB berbeda.
+Implementasi lama sempat membuat outbox lokal, push/pull produk dan transaksi,
+serta integrasi QRIS. Kode sinkronisasi dan gateway sudah dihapus; tidak ada
+operasi cloud yang berjalan.
 
 ## Migrasi SQLite
 
 Versi database saat ini adalah **6**. Migrasi bertahap mempertahankan database
 yang sudah ada dan mencakup profil kasir, umur pelanggan, arsip menu, nomor
-meja, UUID stabil, status pembayaran, outbox tunai, dan outbox produk. Migration
-versi 6 membuat tabel outbox produk untuk database versi 5 yang lebih lama.
+meja, serta kolom legacy yang pernah digunakan oleh integrasi cloud. Kode saat
+ini tidak menulis atau membaca antrean sync. Database lama tidak dihapus atau
+diturunkan versinya, agar transaksi dan profil kasir yang tersimpan tetap aman.
 
 Sebelum rilis, pengujian migration harus mencakup database versi lama yang berisi
 transaksi/item, bukan hanya database kosong. Jangan menghapus atau mengganti
 database browser sumber sebelum backup dan perbandingan jumlah data diverifikasi.
 
-## Impor data lama yang masih diperlukan
+## Rencana impor cloud lama (dibatalkan)
 
-Disetujui untuk mengimpor produk, profil kasir, transaksi, dan item dari Chrome,
-tetapi proses impor belum dibuat. Sebelum menyiapkan migrasi, tentukan origin
-lengkap yang benar (scheme, host, dan port); IndexedDB setiap origin terpisah.
+Rencana sebelumnya adalah mengimpor produk, profil kasir, transaksi, dan item
+dari Chrome. Proses impor tidak dibuat dan tidak lagi menjadi kebutuhan karena
+integrasi cloud dibatalkan.
 
 Rencana impor:
 
@@ -126,19 +112,12 @@ Belum ada data pelanggan lama atau profil kasir yang dikirim ke Supabase.
 Pelanggan tetap tersimpan sebagai snapshot transaksi; tidak ada tabel pelanggan
 terpisah untuk dideduplikasi lintas pembelian.
 
-## Keputusan sebelum memakai data nyata
+## Keputusan rencana cloud yang belum pernah dijalankan
 
-- **Origin Chrome sumber:** diperlukan untuk membaca produk, kasir, dan riwayat
-  resmi.
-- **Backup:** tentukan masa simpan dan cara menerapkan penghapusan nama/umur
-  365 hari pada backup/arsip.
-- **Konflik menu:** tentukan aturan saat beberapa owner mengubah menu bersamaan;
-  saat ini belum ada kontrol versi/conflict resolution.
-- **Gambar khusus:** tentukan apakah harus diimpor; saat ini hanya asset bawaan
-  yang dapat disinkronkan.
-- **Operasional:** pilih region Supabase/Vercel, domain, dan target pemulihan.
+- Origin, backup cloud, sinkronisasi lintas perangkat, dan deployment tidak
+  dikonfigurasi.
 
-## Kriteria database siap produksi
+## Kriteria rilis cloud lama (dibatalkan)
 
 - Migration dan rollback/pemulihan diuji pada salinan staging yang berisi data.
 - Data sumber Chrome sudah diimpor dan jumlah transaksi/item diverifikasi.
