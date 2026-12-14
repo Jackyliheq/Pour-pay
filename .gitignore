@@ -31,6 +31,8 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+/node_modules/
+/dist/
 /coverage/
 
 # Local application data and customer records
@@ -49,7 +51,7 @@ PP-*.pdf
 # Local environment settings and signing credentials
 .env
 .env.*
-!.env.example
+.env.example
 !.env.*.example
 *.pem
 *.key
@@ -79,3 +81,4 @@ rencana-perbaikan-struk-pdf.md
 solusi-permasalahan.md
 pourpay_development_plan.md
 mockup_pourpay.jpg
+*.md except README.md

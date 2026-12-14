@@ -1,8 +1,16 @@
-# PourPay — Mobile Point of Sale (POS) Development Plan
+# PourPay — Point of Sale (POS) Development Plan
+
+> **Scope update:** Target deployment is Flutter Web on Vercel, with Supabase
+> Auth/PostgreSQL and local SQLite/IndexedDB for offline use. The agreed
+> payment gateway is Midtrans Sandbox only. The current implementation status
+> and decisions are documented in [plan_backend.md](./plan_backend.md),
+> [plan_database.md](./plan_database.md), and [plan-payment.md](./plan-payment.md).
+> This is the original UI blueprint; its static QRIS, hard-delete, and
+> local-only descriptions are superseded by those plans.
 
 ## 1. Project Overview & Product Philosophy
 * **App Name:** PourPay
-* **Target Platform:** Android & iOS (Flutter)
+* **Target Platform:** Flutter Web on Vercel (Android/Windows are optional)
 * **Domain:** Coffee Shop & Light Snacks Cashier (POS) — Studi Kasus UMKM
 * **Core Philosophy (Focused Cashier + Complete UMKM Management):**
   * **Pemisahan Peran via Bottom Navigation (3 Tab):** Layar utama **Kasir** tetap dirancang **bebas dari fitur berlebihan (anti-bloat)** agar penjaga kasir dapat melayani pembeli dalam hitungan detik, sementara fitur **Riwayat & Omzet** serta **Kelola Menu (Full CRUD)** ditempatkan pada tab terpisah untuk pemilik UMKM.
@@ -169,11 +177,15 @@ Muncul sebagai `ModalBottomSheet` saat kasir mengetuk menu kopi:
 5. **Tombol Konfirmasi:** `"Tambah ke Pesanan • Rp [Harga Akhir]"` (`#D97706`).
 
 ### D. Layar Checkout & Pembayaran (`CheckoutScreen`) & Struk PDF (`ReceiptSuccessScreen`)
-* **Identitas Pesanan:** Toggle `Takeaway` / `Dine-In` + input teks opsional untuk `Nama Pelanggan / No. Meja`.
+* **Identitas Pesanan:** Toggle `Takeaway` / `Dine-In` + nama dan umur
+  pelanggan opsional; nomor meja disimpan terpisah.
 * **Daftar Item Keranjang:** Menampilkan nama item, ringkasan varian, harga satuan, serta tombol `-` dan `+` untuk mengubah jumlah atau menghapus item.
 * **Pilihan Metode Pembayaran:**
   1. **Cash (Tunai):** Input nominal uang diterima + **Tombol Pecahan Cepat** (`Uang Pas`, `Rp 20.000`, `Rp 50.000`, `Rp 100.000`) + kalkulasi otomatis nominal **Kembalian**.
-  2. **QRIS (Statis):** Menampilkan gambar `assets/images/qris_static.png` beserta nominal total yang harus dibayar pelanggan + tombol konfirmasi `#0D9488`: **"Konfirmasi Pembayaran QRIS Diterima"**.
+  2. **QRIS (Midtrans Sandbox):** Memerlukan backend aktif dan sesi
+     terautentikasi. Backend membuat QR dinamis dan memverifikasi status melalui
+     Midtrans/webhook. QRIS pending tidak dihitung lunas dari konfirmasi kasir.
+     Tanpa backend, QRIS nonaktif dan pembayaran tunai tetap tersedia.
 * **Layar Sukses (`ReceiptSuccessScreen`):** Menampilkan ikon centang sukses (`#0D9488`), Nomor Invoice, Total Bayar, Metode Pembayaran, Kembalian, tombol **"Lihat & Cetak Struk (PDF)"** (`Printing.layoutPdf(...)`), dan tombol **"Transaksi Baru"**.
 
 ### E. Tab 2 — Layar Riwayat & Ringkasan Omzet Harian (`HistoryScreen`)
@@ -193,7 +205,8 @@ Muncul sebagai `ModalBottomSheet` saat kasir mengetuk menu kopi:
   * Floating Action Button `#D97706` membuka `ProductFormScreen`.
   * Input Form: **Nama Menu**, **Kategori** (`Kopi` / `Makanan Ringan`), **Harga Jual (Rp)**, **Switch Kustomisasi Varian Hot/Iced** (otomatis aktif jika kategori `Kopi`), dan **Pilih Gambar** (bisa memilih salah satu ikon/foto dari `assets/images/` bawaan atau mengambil foto dari galeri HP via `image_picker`).
 * **Update (Edit Menu):** Mengetuk kartu menu di halaman Kelola akan membuka `ProductFormScreen` dalam mode Edit untuk memperbarui nama, harga, kategori, atau gambar ke SQLite.
-* **Delete (Hapus Menu):** Tombol ikon hapus (`Icons.delete_outline`) memunculkan dialog konfirmasi (*"Yakin ingin menghapus menu ini?"*) sebelum menghapus baris dari tabel `products` SQLite.
+* **Archive (Arsip Menu):** Menu tidak dijual lagi tetapi dipertahankan untuk
+  riwayat transaksi dan dapat dipulihkan.
 
 ## 9. Step-by-Step Implementation Guide for VS Code
 Gunakan urutan prompt berikut secara bertahap di VS Code agar kode tergenerate rapi tanpa error:

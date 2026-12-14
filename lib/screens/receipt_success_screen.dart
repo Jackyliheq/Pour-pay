@@ -31,6 +31,15 @@ class ReceiptSuccessScreen extends StatelessWidget {
                     ?.copyWith(fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 24),
+              if (transaction.paymentMethod == 'CASH' &&
+                  transaction.syncStatus != 'SYNCED')
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    'Transaksi tersimpan di perangkat dan akan disinkronkan saat online.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
               Card(
                 margin: EdgeInsets.zero,
                 child: Padding(
@@ -49,6 +58,26 @@ class ReceiptSuccessScreen extends StatelessWidget {
                         label: 'Metode',
                         value: transaction.paymentMethod,
                       ),
+                      if (transaction.customerName.isNotEmpty)
+                        _ReceiptRow(
+                          label: 'Pelanggan',
+                          value: transaction.customerName,
+                        ),
+                      if (transaction.tableNumber.isNotEmpty)
+                        _ReceiptRow(
+                          label: 'No. Meja',
+                          value: transaction.tableNumber,
+                        ),
+                      if (transaction.customerAge != null)
+                        _ReceiptRow(
+                          label: 'Umur pelanggan',
+                          value: '${transaction.customerAge} tahun',
+                        ),
+                      if (transaction.cashierName.isNotEmpty)
+                        _ReceiptRow(
+                          label: 'Kasir',
+                          value: transaction.cashierName,
+                        ),
                       if (transaction.paymentMethod == 'CASH')
                         _ReceiptRow(
                           label: 'Kembalian',

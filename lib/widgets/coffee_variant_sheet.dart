@@ -7,11 +7,19 @@ import '../models/product_model.dart';
 import '../providers/cart_provider.dart';
 
 class CoffeeVariantSheet extends StatefulWidget {
-  const CoffeeVariantSheet({super.key, required this.product});
+  const CoffeeVariantSheet({
+    super.key,
+    required this.product,
+    required this.onAdded,
+  });
 
   final ProductModel product;
 
-  static Future<void> show(BuildContext context, ProductModel product) {
+  static Future<void> show(
+    BuildContext context,
+    ProductModel product, {
+    required ValueChanged<String> onAdded,
+  }) {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -19,9 +27,11 @@ class CoffeeVariantSheet extends StatefulWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (_) => CoffeeVariantSheet(product: product),
+      builder: (_) => CoffeeVariantSheet(product: product, onAdded: onAdded),
     );
   }
+
+  final ValueChanged<String> onAdded;
 
   @override
   State<CoffeeVariantSheet> createState() => _CoffeeVariantSheetState();
@@ -161,11 +171,7 @@ class _CoffeeVariantSheetState extends State<CoffeeVariantSheet> {
                     unitPrice: finalPrice,
                   );
                   Navigator.of(context).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('${widget.product.name} ditambahkan'),
-                    ),
-                  );
+                  widget.onAdded(widget.product.name);
                 },
                 child: Text(
                   'Tambah ke Pesanan • ${formatRupiah(finalPrice)}',

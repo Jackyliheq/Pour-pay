@@ -52,12 +52,21 @@ class TransactionProvider extends ChangeNotifier {
     return id;
   }
 
+  Future<void> updateLocalPaymentStatus(int id, String status) async {
+    await _database.updateLocalPaymentStatus(id, status);
+    await loadTransactions();
+  }
+
   int get todayRevenue {
     final today = DateTime.now();
     final prefix =
         '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
     return _transactions
-        .where((transaction) => transaction.createdAt.startsWith(prefix))
+        .where(
+          (transaction) =>
+              transaction.createdAt.startsWith(prefix) &&
+              transaction.paymentStatus == 'paid',
+        )
         .fold(0, (sum, transaction) => sum + transaction.totalAmount);
   }
 
@@ -69,7 +78,8 @@ class TransactionProvider extends ChangeNotifier {
         .where(
           (transaction) =>
               transaction.createdAt.startsWith(prefix) &&
-              transaction.paymentMethod == 'CASH',
+              transaction.paymentMethod == 'CASH' &&
+              transaction.paymentStatus == 'paid',
         )
         .fold(0, (sum, transaction) => sum + transaction.totalAmount);
   }
@@ -82,7 +92,8 @@ class TransactionProvider extends ChangeNotifier {
         .where(
           (transaction) =>
               transaction.createdAt.startsWith(prefix) &&
-              transaction.paymentMethod == 'QRIS',
+              transaction.paymentMethod == 'QRIS' &&
+              transaction.paymentStatus == 'paid',
         )
         .fold(0, (sum, transaction) => sum + transaction.totalAmount);
   }

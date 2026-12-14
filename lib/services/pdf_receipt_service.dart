@@ -57,6 +57,12 @@ class PdfReceiptService {
               ),
               if (transaction.customerName.isNotEmpty)
                 pw.Text('Pelanggan: ${transaction.customerName}'),
+              if (transaction.tableNumber.isNotEmpty)
+                pw.Text('Meja: ${transaction.tableNumber}'),
+              if (transaction.customerAge != null)
+                pw.Text('Umur pelanggan: ${transaction.customerAge} tahun'),
+              if (transaction.cashierName.isNotEmpty)
+                pw.Text('Kasir: ${transaction.cashierName}'),
               pw.Divider(),
               for (final item in transaction.items)
                 pw.Padding(

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:uuid/uuid.dart';
 
 import '../database/database_helper.dart';
 import '../data/seed_products.dart';
@@ -22,9 +23,14 @@ class ProductProvider extends ChangeNotifier {
   bool get hasLoaded => _hasLoaded;
   String get errorMessage => _errorMessage;
 
-  List<ProductModel> filteredProducts({String search = '', String? category}) {
+  List<ProductModel> filteredProducts({
+    String search = '',
+    String? category,
+    bool includeArchived = false,
+  }) {
     final normalizedSearch = search.trim().toLowerCase();
     return _products.where((product) {
+      if (!includeArchived && product.deletedAt != null) return false;
       final matchesSearch =
           normalizedSearch.isEmpty ||
           product.name.toLowerCase().contains(normalizedSearch);
@@ -60,9 +66,14 @@ class ProductProvider extends ChangeNotifier {
   }
 
   Future<void> addProduct(ProductModel product) async {
+    final productWithUuid = product.copyWith(
+      clientUuid: product.clientUuid ?? const Uuid().v4(),
+    );
     late final int id;
     try {
-      id = await _database.insertProduct(product).timeout(_databaseTimeout);
+      id = await _database
+          .insertProduct(productWithUuid)
+          .timeout(_databaseTimeout);
     } catch (error, stackTrace) {
       debugPrint('Failed to add product: $error');
       debugPrintStack(stackTrace: stackTrace, maxFrames: 12);
@@ -72,7 +83,7 @@ class ProductProvider extends ChangeNotifier {
     }
     _products = [
       ..._products,
-      product.copyWith(
+      productWithUuid.copyWith(
         id: id,
         createdAt: product.createdAt ?? DateTime.now().toIso8601String(),
       ),
@@ -104,6 +115,9 @@ class ProductProvider extends ChangeNotifier {
   }
 
   Future<void> toggleAvailability(ProductModel product) async {
+    if (product.deletedAt != null) {
+      throw StateError('Menu yang diarsipkan tidak dapat mengubah stok.');
+    }
     final updatedProduct = product.copyWith(isAvailable: !product.isAvailable);
     try {
       final updatedCount = await _database
@@ -126,22 +140,57 @@ class ProductProvider extends ChangeNotifier {
     await _refreshAfterWrite();
   }
 
-  Future<void> deleteProduct(int id) async {
+  Future<void> archiveProduct(ProductModel product) async {
+    final id = product.id;
+    if (id == null) {
+      throw StateError('Menu belum tersimpan.');
+    }
+    final archivedAt = DateTime.now().toIso8601String();
     try {
       final deletedCount = await _database
-          .deleteProduct(id)
+          .archiveProduct(id, archivedAt: archivedAt)
           .timeout(_databaseTimeout);
       if (deletedCount == 0) {
-        throw StateError('Menu dengan ID $id tidak ditemukan.');
+        throw StateError('Menu tidak ditemukan atau sudah diarsipkan.');
       }
     } catch (error, stackTrace) {
-      debugPrint('Failed to delete product: $error');
+      debugPrint('Failed to archive product: $error');
       debugPrintStack(stackTrace: stackTrace, maxFrames: 12);
-      _errorMessage = 'Menu gagal dihapus.';
+      _errorMessage = 'Menu gagal diarsipkan.';
       notifyListeners();
       rethrow;
     }
-    _products = _products.where((product) => product.id != id).toList();
+    final archivedProduct = product.copyWith(deletedAt: archivedAt);
+    _products = _products
+        .map((item) => item.id == id ? archivedProduct : item)
+        .toList();
+    notifyListeners();
+    await _refreshAfterWrite();
+  }
+
+  Future<void> restoreProduct(ProductModel product) async {
+    final id = product.id;
+    if (id == null) {
+      throw StateError('Menu belum tersimpan.');
+    }
+    try {
+      final restoredCount = await _database
+          .restoreProduct(id)
+          .timeout(_databaseTimeout);
+      if (restoredCount == 0) {
+        throw StateError('Menu tidak ditemukan atau sudah aktif.');
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Failed to restore product: $error');
+      debugPrintStack(stackTrace: stackTrace, maxFrames: 12);
+      _errorMessage = 'Menu gagal dipulihkan.';
+      notifyListeners();
+      rethrow;
+    }
+    final restoredProduct = product.copyWith(clearDeletedAt: true);
+    _products = _products
+        .map((item) => item.id == id ? restoredProduct : item)
+        .toList();
     notifyListeners();
     await _refreshAfterWrite();
   }

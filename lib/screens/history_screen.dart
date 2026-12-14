@@ -45,7 +45,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
       final matchesSearch =
           normalizedSearch.isEmpty ||
           transaction.invoiceNo.toLowerCase().contains(normalizedSearch) ||
-          transaction.customerName.toLowerCase().contains(normalizedSearch);
+          transaction.customerName.toLowerCase().contains(normalizedSearch) ||
+          transaction.tableNumber.toLowerCase().contains(normalizedSearch);
       return matchesDate && matchesSearch;
     }).toList();
 
@@ -121,7 +122,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   controller: _searchController,
                   onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(
-                    hintText: 'Cari invoice atau nama pelanggan...',
+                    hintText: 'Cari invoice, pelanggan, atau meja...',
                     prefixIcon: Icon(Icons.search),
                   ),
                 ),
@@ -174,8 +175,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           style: const TextStyle(fontWeight: FontWeight.w800),
                         ),
                         subtitle: Text(
-                          '${_formatTime(transaction.createdAt)}'
-                          '${transaction.customerName.isEmpty ? '' : ' • ${transaction.customerName}'}',
+                          [
+                            _formatTime(transaction.createdAt),
+                            if (transaction.customerName.isNotEmpty)
+                              'Pelanggan: ${transaction.customerName}',
+                            if (transaction.tableNumber.isNotEmpty)
+                              'Meja: ${transaction.tableNumber}',
+                            if (transaction.cashierName.isNotEmpty)
+                              'Kasir: ${transaction.cashierName}',
+                          ].join(' • '),
                         ),
                         trailing: SizedBox(
                           width: 112,
@@ -201,7 +209,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                         borderRadius: BorderRadius.circular(8),
                                       ),
                                       child: Text(
-                                        transaction.paymentMethod,
+                                        transaction.paymentStatus == 'paid'
+                                            ? transaction.paymentMethod
+                                            : '${transaction.paymentMethod} • ${_paymentStatus(transaction.paymentStatus)}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           color:
                                               transaction.paymentMethod ==
@@ -224,8 +236,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               ),
                               IconButton(
                                 tooltip: 'Cetak ulang PDF',
-                                onPressed: () =>
-                                    PdfReceiptService.preview(transaction),
+                                onPressed: transaction.paymentStatus == 'paid'
+                                    ? () =>
+                                          PdfReceiptService.preview(transaction)
+                                    : null,
                                 icon: const Icon(
                                   Icons.picture_as_pdf_outlined,
                                   color: AppColors.accentTeal,
@@ -245,6 +259,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final date = DateTime.tryParse(iso);
     if (date == null) return iso;
     return DateFormat('HH:mm').format(date);
+  }
+
+  String _paymentStatus(String status) {
+    return switch (status) {
+      'pending' => 'Menunggu',
+      'expired' => 'Kedaluwarsa',
+      'cancelled' => 'Dibatalkan',
+      'failed' => 'Gagal',
+      _ => status,
+    };
   }
 }
 

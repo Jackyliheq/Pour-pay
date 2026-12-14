@@ -1,12 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
 
 import '../core/app_colors.dart';
 import '../core/currency_formatter.dart';
 import '../models/transaction_model.dart';
+import '../models/cashier_model.dart';
+import '../providers/auth_provider.dart';
 import '../providers/cart_provider.dart';
+import '../providers/cashier_provider.dart';
 import '../providers/transaction_provider.dart';
+import '../providers/sync_provider.dart';
+import '../widgets/qris_payment_dialog.dart';
 import 'receipt_success_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
@@ -20,18 +28,27 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   String _orderType = 'TAKEAWAY';
   String _paymentMethod = 'CASH';
   final _customerController = TextEditingController();
+  final _tableNumberController = TextEditingController();
+  final _customerAgeController = TextEditingController();
   final _cashController = TextEditingController();
   bool _isSaving = false;
 
   @override
   void dispose() {
     _customerController.dispose();
+    _tableNumberController.dispose();
+    _customerAgeController.dispose();
     _cashController.dispose();
     super.dispose();
   }
 
   int get _cashReceived =>
       int.tryParse(_cashController.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+
+  int? get _customerAge {
+    final value = _customerAgeController.text.trim();
+    return value.isEmpty ? null : int.tryParse(value);
+  }
 
   void _setCash(int amount) {
     _cashController.text = amount.toString();
@@ -40,45 +57,49 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   Future<void> _confirmPayment(CartProvider cart) async {
     if (_isSaving) return;
-    if (_paymentMethod == 'CASH' && _cashReceived < cart.subtotal) return;
+    if (_paymentMethod == 'QRIS') {
+      await _startQrisPayment(cart);
+      return;
+    }
+    final syncProvider = context.read<SyncProvider>();
+    if (_cashReceived < cart.subtotal) return;
+    final cashier = _validatedCashier();
+    if (cashier == null) {
+      return;
+    }
 
     setState(() => _isSaving = true);
     final now = DateTime.now();
-    final suffix = (now.millisecondsSinceEpoch % 10000).toString().padLeft(
-      4,
-      '0',
-    );
-    final invoice =
-        'PP-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-$suffix';
-    final change = _paymentMethod == 'CASH'
-        ? (_cashReceived - cart.subtotal)
-        : 0;
-    final transaction = TransactionModel(
-      invoiceNo: invoice,
-      orderType: _orderType,
-      customerName: _customerController.text.trim(),
-      totalAmount: cart.subtotal,
-      paymentMethod: _paymentMethod,
-      cashReceived: _paymentMethod == 'CASH' ? _cashReceived : 0,
-      changeAmount: change,
-      createdAt: now.toIso8601String(),
-      items: cart.items,
+    final transaction = _newTransaction(
+      cart,
+      cashier,
+      now,
+      paymentMethod: 'CASH',
     );
 
     try {
       final id = await context.read<TransactionProvider>().saveTransaction(
         transaction,
       );
+      unawaited(syncProvider.syncPending());
       final saved = TransactionModel(
         id: id,
         invoiceNo: transaction.invoiceNo,
         orderType: transaction.orderType,
         customerName: transaction.customerName,
+        tableNumber: transaction.tableNumber,
+        customerAge: transaction.customerAge,
         totalAmount: transaction.totalAmount,
         paymentMethod: transaction.paymentMethod,
+        paymentStatus: transaction.paymentStatus,
         cashReceived: transaction.cashReceived,
         changeAmount: transaction.changeAmount,
+        cashierId: transaction.cashierId,
+        cashierName: transaction.cashierName,
         syncStatus: transaction.syncStatus,
+        clientUuid: transaction.clientUuid,
+        syncOperationId: transaction.syncOperationId,
+        paymentId: transaction.paymentId,
         createdAt: transaction.createdAt,
         items: transaction.items,
       );
@@ -103,68 +124,236 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
   }
 
-  Future<void> _showQris(CartProvider cart) async {
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Pembayaran QRIS'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 180,
-                height: 180,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: AppColors.backgroundCream,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: AppColors.textMuted.withValues(alpha: 0.25),
-                  ),
-                ),
-                child: const Icon(
-                  Icons.qr_code_2,
-                  size: 120,
-                  color: AppColors.primaryEspresso,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                formatRupiah(cart.subtotal),
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Kembali'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accentTeal,
-              ),
-              onPressed: _isSaving
-                  ? null
-                  : () {
-                      Navigator.of(dialogContext).pop();
-                      _confirmPayment(cart);
-                    },
-              child: const Text('Konfirmasi Pembayaran QRIS Diterima'),
-            ),
-          ],
-        );
-      },
+  CashierModel? _validatedCashier() {
+    final customerAgeText = _customerAgeController.text.trim();
+    final customerAge = _customerAge;
+    if (customerAgeText.isNotEmpty &&
+        (customerAge == null || customerAge < 1 || customerAge > 120)) {
+      _showCheckoutMessage('Umur pelanggan harus 1 sampai 120 tahun.');
+      return null;
+    }
+    if (customerAge != null && _customerController.text.trim().isEmpty) {
+      _showCheckoutMessage('Isi nama pelanggan untuk menyimpan umurnya.');
+      return null;
+    }
+    final cashier = context.read<CashierProvider>().activeCashier;
+    if (cashier == null) {
+      _showCheckoutMessage('Pilih profil kasir sebelum membayar.');
+    }
+    return cashier;
+  }
+
+  TransactionModel _newTransaction(
+    CartProvider cart,
+    CashierModel cashier,
+    DateTime now, {
+    required String paymentMethod,
+    String paymentStatus = 'paid',
+    String syncStatus = 'PENDING',
+    String? paymentId,
+    String? clientUuid,
+    String? operationId,
+  }) {
+    final age = _customerAge;
+    return TransactionModel(
+      invoiceNo: _newInvoice(now),
+      orderType: _orderType,
+      customerName: _customerController.text.trim(),
+      tableNumber: _orderType == 'DINE_IN'
+          ? _tableNumberController.text.trim()
+          : '',
+      customerAge: age,
+      totalAmount: cart.subtotal,
+      paymentMethod: paymentMethod,
+      paymentStatus: paymentStatus,
+      cashReceived: paymentMethod == 'CASH' ? _cashReceived : 0,
+      changeAmount: paymentMethod == 'CASH' ? _cashReceived - cart.subtotal : 0,
+      cashierId: cashier.id,
+      cashierName: context.read<AuthProvider>().role == 'cashier'
+          ? context.read<AuthProvider>().cashierName ?? cashier.name
+          : cashier.name,
+      syncStatus: syncStatus,
+      clientUuid: clientUuid,
+      syncOperationId: operationId,
+      paymentId: paymentId,
+      createdAt: now.toIso8601String(),
+      items: cart.items,
     );
+  }
+
+  String _newInvoice(DateTime now) {
+    final date =
+        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+    return 'PP-$date-${const Uuid().v4().substring(0, 8)}';
+  }
+
+  void _showCheckoutMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _startQrisPayment(CartProvider cart) async {
+    final auth = context.read<AuthProvider>();
+    final transactionProvider = context.read<TransactionProvider>();
+    if (!auth.backendEnabled || !auth.isAuthenticated) {
+      _showCheckoutMessage(
+        'Masuk ke akun backend untuk menggunakan QRIS Sandbox.',
+      );
+      return;
+    }
+    final cashier = _validatedCashier();
+    if (cashier == null) return;
+
+    final now = DateTime.now();
+    final transaction = _newTransaction(
+      cart,
+      cashier,
+      now,
+      paymentMethod: 'QRIS',
+      paymentStatus: 'pending',
+      syncStatus: 'SYNCED',
+      clientUuid: const Uuid().v4(),
+      operationId: const Uuid().v4(),
+    );
+    final paymentPayload = {
+      'operation_id': transaction.syncOperationId,
+      'client_uuid': transaction.clientUuid,
+      'invoice_no': transaction.invoiceNo,
+      'order_type': transaction.orderType,
+      'customer_name': transaction.customerName,
+      'customer_age': transaction.customerAge,
+      'table_number': transaction.tableNumber,
+      'total_amount': transaction.totalAmount,
+      'cashier_id': auth.role == 'cashier' ? auth.cashierId : null,
+      'cashier_name': auth.role == 'owner' ? cashier.name : '',
+      'created_at': now.toUtc().toIso8601String(),
+      'items': transaction.items
+          .map(
+            (item) => {
+              'product_id': null,
+              'product_name': item.product.name,
+              'variant_summary': item.variantSummary,
+              'unit_price': item.price,
+              'quantity': item.quantity,
+            },
+          )
+          .toList(),
+    };
+
+    setState(() => _isSaving = true);
+    String? paymentId;
+    try {
+      final response = await auth.api.post(
+        '/payments/qris',
+        body: paymentPayload,
+      );
+      final payment = response['payment']! as Map<String, Object?>;
+      paymentId = payment['id']! as String;
+      final pendingTransaction = _copyTransaction(
+        transaction,
+        paymentId: paymentId,
+      );
+      final localId = await transactionProvider.saveTransaction(
+        pendingTransaction,
+      );
+      if (!mounted) return;
+      final status = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => QrisPaymentDialog(
+          paymentId: paymentId!,
+          amount: transaction.totalAmount,
+          api: auth.api,
+        ),
+      );
+      if (status != null &&
+          const {'paid', 'expired', 'failed', 'cancelled'}.contains(status)) {
+        await transactionProvider.updateLocalPaymentStatus(localId, status);
+      }
+      if (status == 'paid' && mounted) {
+        cart.clear();
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(
+            builder: (_) => ReceiptSuccessScreen(
+              transaction: _copyTransaction(
+                pendingTransaction,
+                id: localId,
+                paymentStatus: 'paid',
+              ),
+            ),
+          ),
+          (route) => route.isFirst,
+        );
+      } else if (mounted && status != null) {
+        _showCheckoutMessage('Status QRIS: ${_paymentStatusLabel(status)}.');
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Failed to start QRIS payment: $error');
+      debugPrintStack(stackTrace: stackTrace, maxFrames: 12);
+      if (paymentId != null) {
+        try {
+          await auth.api.post(
+            '/payments/cancel?id=${Uri.encodeQueryComponent(paymentId)}',
+          );
+        } catch (cancelError) {
+          debugPrint(
+            'Could not cancel incomplete local QRIS payment: $cancelError',
+          );
+        }
+      }
+      if (mounted) {
+        _showCheckoutMessage(
+          'QRIS gagal disiapkan. Periksa koneksi dan coba lagi.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  TransactionModel _copyTransaction(
+    TransactionModel transaction, {
+    int? id,
+    String? paymentId,
+    String? paymentStatus,
+  }) {
+    return TransactionModel(
+      id: id ?? transaction.id,
+      clientUuid: transaction.clientUuid,
+      syncOperationId: transaction.syncOperationId,
+      paymentId: paymentId ?? transaction.paymentId,
+      invoiceNo: transaction.invoiceNo,
+      orderType: transaction.orderType,
+      customerName: transaction.customerName,
+      tableNumber: transaction.tableNumber,
+      customerAge: transaction.customerAge,
+      totalAmount: transaction.totalAmount,
+      paymentMethod: transaction.paymentMethod,
+      paymentStatus: paymentStatus ?? transaction.paymentStatus,
+      cashReceived: transaction.cashReceived,
+      changeAmount: transaction.changeAmount,
+      cashierId: transaction.cashierId,
+      cashierName: transaction.cashierName,
+      syncStatus: transaction.syncStatus,
+      createdAt: transaction.createdAt,
+      items: transaction.items,
+    );
+  }
+
+  String _paymentStatusLabel(String status) {
+    return switch (status) {
+      'paid' => 'lunas',
+      'expired' => 'kedaluwarsa',
+      'failed' => 'gagal',
+      'cancelled' => 'dibatalkan',
+      _ => 'menunggu pembayaran',
+    };
   }
 
   @override
   Widget build(BuildContext context) {
     final cart = context.watch<CartProvider>();
+    final auth = context.watch<AuthProvider>();
     final cashValid = _cashReceived >= cart.subtotal;
     final change = _paymentMethod == 'CASH' ? _cashReceived - cart.subtotal : 0;
 
@@ -176,7 +365,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
               children: [
                 SegmentedButton<String>(
-                  segments: const [
+                  segments: [
                     ButtonSegment(
                       value: 'TAKEAWAY',
                       label: Text('Takeaway'),
@@ -197,8 +386,31 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 TextField(
                   controller: _customerController,
                   decoration: const InputDecoration(
-                    labelText: 'Nama Pelanggan / No. Meja',
-                    hintText: 'Opsional',
+                    labelText: 'Nama Pelanggan (opsional)',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (_orderType == 'DINE_IN') ...[
+                  TextField(
+                    key: const ValueKey('table-number-field'),
+                    controller: _tableNumberController,
+                    decoration: const InputDecoration(
+                      labelText: 'No. Meja (opsional)',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                TextField(
+                  key: const ValueKey('customer-age-field'),
+                  controller: _customerAgeController,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  maxLength: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Umur pelanggan (opsional)',
+                    helperText: 'Isi hanya jika nama pelanggan di atas diisi.',
+                    counterText: '',
+                    suffixText: 'tahun',
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -306,7 +518,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 ),
                 const SizedBox(height: 8),
                 SegmentedButton<String>(
-                  segments: const [
+                  segments: [
                     ButtonSegment(
                       value: 'CASH',
                       label: Text('Cash'),
@@ -316,6 +528,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       value: 'QRIS',
                       label: Text('QRIS'),
                       icon: Icon(Icons.qr_code),
+                      enabled: auth.backendEnabled && auth.isAuthenticated,
+                      tooltip: auth.backendEnabled && auth.isAuthenticated
+                          ? 'Midtrans Sandbox'
+                          : 'Masuk ke backend untuk menggunakan QRIS Sandbox',
                     ),
                   ],
                   selected: {_paymentMethod},
@@ -323,6 +539,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     setState(() => _paymentMethod = selection.first);
                   },
                 ),
+                if (!auth.backendEnabled || !auth.isAuthenticated)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text(
+                      'QRIS Midtrans Sandbox tersedia setelah masuk ke backend.',
+                    ),
+                  ),
                 if (_paymentMethod == 'CASH') ...[
                   const SizedBox(height: 12),
                   TextField(
@@ -385,7 +608,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         ? null
                         : () {
                             if (_paymentMethod == 'QRIS') {
-                              _showQris(cart);
+                              _confirmPayment(cart);
                             } else if (cashValid) {
                               _confirmPayment(cart);
                             }
@@ -401,7 +624,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           )
                         : Text(
                             _paymentMethod == 'QRIS'
-                                ? 'Konfirmasi Pembayaran QRIS'
+                                ? 'Buat QRIS Sandbox'
                                 : 'Bayar',
                             style: const TextStyle(fontWeight: FontWeight.w800),
                           ),

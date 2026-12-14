@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -5,6 +7,8 @@ import '../core/app_colors.dart';
 import '../core/currency_formatter.dart';
 import '../models/product_model.dart';
 import '../providers/product_provider.dart';
+import '../providers/auth_provider.dart';
+import '../providers/sync_provider.dart';
 import '../widgets/product_image.dart';
 import 'product_form_screen.dart';
 
@@ -25,7 +29,7 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
     super.dispose();
   }
 
-  Future<void> _confirmDelete(
+  Future<void> _confirmArchive(
     BuildContext context,
     ProductModel product,
   ) async {
@@ -33,8 +37,10 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Hapus Menu'),
-          content: Text('Yakin ingin menghapus menu "${product.name}"?'),
+          title: const Text('Arsipkan Menu'),
+          content: Text(
+            'Menu "${product.name}" tidak akan dijual, tetapi riwayat transaksinya tetap disimpan.',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -45,7 +51,7 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
                 backgroundColor: Colors.red.shade700,
               ),
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Hapus'),
+              child: const Text('Arsipkan'),
             ),
           ],
         );
@@ -53,15 +59,36 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
     );
     if (confirmed != true || !context.mounted) return;
     try {
-      await context.read<ProductProvider>().deleteProduct(product.id!);
+      final syncProvider = context.read<SyncProvider>();
+      await context.read<ProductProvider>().archiveProduct(product);
+      unawaited(syncProvider.syncPending());
       if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Menu "${product.name}" dihapus')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Menu "${product.name}" diarsipkan')),
+      );
     } catch (_) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Menu gagal dihapus')));
+          .showSnackBar(const SnackBar(content: Text('Menu gagal diarsipkan')));
+    }
+  }
+
+  Future<void> _restoreProduct(
+    BuildContext context,
+    ProductModel product,
+  ) async {
+    try {
+      final syncProvider = context.read<SyncProvider>();
+      await context.read<ProductProvider>().restoreProduct(product);
+      unawaited(syncProvider.syncPending());
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Menu "${product.name}" dipulihkan')),
+      );
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Menu gagal dipulihkan')));
     }
   }
 
@@ -84,14 +111,19 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ProductProvider>();
+    final auth = context.watch<AuthProvider>();
+    final canManage =
+        !auth.backendEnabled || !auth.isAuthenticated || auth.role == 'owner';
+    final sync = context.watch<SyncProvider>();
     final products = provider.filteredProducts(
       search: _searchController.text,
       category: _category,
+      includeArchived: true,
     );
     return Scaffold(
       appBar: AppBar(title: const Text('Kelola Menu')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: provider.hasLoaded ? _openProductForm : null,
+        onPressed: provider.hasLoaded && canManage ? _openProductForm : null,
         backgroundColor: AppColors.accentAmber,
         foregroundColor: AppColors.surfaceWhite,
         icon: const Icon(Icons.add),
@@ -102,6 +134,26 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
       ),
       body: Column(
         children: [
+          if (auth.backendEnabled &&
+              auth.isAuthenticated &&
+              auth.role == 'owner')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: OutlinedButton.icon(
+                onPressed: sync.isSyncing
+                    ? null
+                    : () => _confirmMenuUpload(context, provider),
+                icon: const Icon(Icons.cloud_upload_outlined),
+                label: const Text('Kirim menu perangkat ini ke server'),
+              ),
+            ),
+          if (auth.backendEnabled &&
+              auth.isAuthenticated &&
+              auth.role == 'cashier')
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Text('Menu hanya dapat diubah oleh owner.'),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: TextField(
@@ -172,6 +224,14 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
                 ),
               ),
             ),
+          if (sync.errorMessage.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Text(
+                sync.errorMessage,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
           if (provider.isLoading) const LinearProgressIndicator(minHeight: 2),
           Expanded(
             child: provider.isLoading && provider.products.isEmpty
@@ -192,7 +252,10 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
                         margin: const EdgeInsets.only(bottom: 10),
                         child: InkWell(
                           borderRadius: BorderRadius.circular(16),
-                          onTap: product.id == null || !provider.hasLoaded
+                          onTap:
+                              product.id == null ||
+                                  !provider.hasLoaded ||
+                                  !canManage
                               ? null
                               : () => _openProductForm(product: product),
                           child: Padding(
@@ -241,65 +304,92 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
                                 ),
                                 Column(
                                   children: [
-                                    Text(
-                                      product.isAvailable
-                                          ? 'Tersedia'
-                                          : 'Habis',
-                                      style: TextStyle(
-                                        color: product.isAvailable
-                                            ? AppColors.accentTeal
-                                            : Colors.red.shade700,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w800,
+                                    if (product.deletedAt != null)
+                                      const Text(
+                                        'Diarsipkan',
+                                        style: TextStyle(
+                                          color: AppColors.textMuted,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      )
+                                    else ...[
+                                      Text(
+                                        product.isAvailable
+                                            ? 'Tersedia'
+                                            : 'Habis',
+                                        style: TextStyle(
+                                          color: product.isAvailable
+                                              ? AppColors.accentTeal
+                                              : Colors.red.shade700,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                        ),
                                       ),
-                                    ),
-                                    Switch(
-                                      value: product.isAvailable,
-                                      onChanged:
-                                          product.id == null ||
-                                              !provider.hasLoaded
-                                          ? null
-                                          : (_) async {
-                                              try {
-                                                await provider
-                                                    .toggleAvailability(
-                                                      product,
-                                                    );
-                                                if (!context.mounted) return;
-                                                ScaffoldMessenger.of(
-                                                  context,
-                                                ).showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(
-                                                      '${product.name} '
-                                                      '${product.isAvailable ? 'ditandai habis' : 'ditandai tersedia'}',
-                                                    ),
-                                                  ),
-                                                );
-                                              } catch (_) {
-                                                if (!context.mounted) return;
-                                                ScaffoldMessenger.of(context)
-                                                    .showSnackBar(
-                                                      const SnackBar(
-                                                        content: Text(
-                                                          'Status stok gagal diperbarui',
-                                                        ),
+                                      Switch(
+                                        value: product.isAvailable,
+                                        onChanged:
+                                            product.id == null ||
+                                                !provider.hasLoaded ||
+                                                !canManage
+                                            ? null
+                                            : (_) async {
+                                                try {
+                                                  final syncProvider = context
+                                                      .read<SyncProvider>();
+                                                  await provider
+                                                      .toggleAvailability(
+                                                        product,
+                                                      );
+                                                  unawaited(
+                                                    syncProvider.syncPending(),
+                                                  );
+                                                  if (!context.mounted) return;
+                                                  ScaffoldMessenger.of(
+                                                    context,
+                                                  ).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(
+                                                        '${product.name} '
+                                                        '${product.isAvailable ? 'ditandai habis' : 'ditandai tersedia'}',
                                                       ),
-                                                    );
-                                              }
-                                            },
-                                    ),
+                                                    ),
+                                                  );
+                                                } catch (_) {
+                                                  if (!context.mounted) return;
+                                                  ScaffoldMessenger.of(context)
+                                                      .showSnackBar(
+                                                        const SnackBar(
+                                                          content: Text(
+                                                            'Status stok gagal diperbarui',
+                                                          ),
+                                                        ),
+                                                      );
+                                                }
+                                              },
+                                      ),
+                                    ],
                                   ],
                                 ),
                                 IconButton(
-                                  tooltip: 'Hapus menu',
+                                  tooltip: product.deletedAt == null
+                                      ? 'Arsipkan menu'
+                                      : 'Pulihkan menu',
                                   onPressed:
-                                      product.id == null || !provider.hasLoaded
+                                      product.id == null ||
+                                          !provider.hasLoaded ||
+                                          !canManage
                                       ? null
-                                      : () => _confirmDelete(context, product),
-                                  icon: const Icon(
-                                    Icons.delete_outline,
-                                    color: Colors.red,
+                                      : () => product.deletedAt == null
+                                            ? _confirmArchive(context, product)
+                                            : _restoreProduct(context, product),
+                                  icon: Icon(
+                                    product.deletedAt == null
+                                        ? Icons.archive_outlined
+                                        : Icons.unarchive_outlined,
+                                    color: product.deletedAt == null
+                                        ? Colors.red
+                                        : AppColors.accentTeal,
                                   ),
                                 ),
                               ],
@@ -313,5 +403,39 @@ class _ManageMenuScreenState extends State<ManageMenuScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _confirmMenuUpload(
+    BuildContext context,
+    ProductProvider provider,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Kirim menu ke server?'),
+        content: Text(
+          '${provider.products.length} menu dari database lokal akan digabungkan ke server. Data lokal tidak dihapus. Gambar khusus perangkat ini tidak ikut diunggah.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Kirim menu'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    try {
+      await context.read<SyncProvider>().uploadLocalMenu();
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Menu belum tersinkron: $error')));
+    }
   }
 }

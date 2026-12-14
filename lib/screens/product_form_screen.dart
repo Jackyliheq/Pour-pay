@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +11,7 @@ import 'package:provider/provider.dart';
 import '../core/app_colors.dart';
 import '../models/product_model.dart';
 import '../providers/product_provider.dart';
+import '../providers/sync_provider.dart';
 import '../widgets/product_image.dart';
 
 class ProductFormScreen extends StatefulWidget {
@@ -98,6 +101,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
 
     final product = ProductModel(
       id: widget.product?.id,
+      clientUuid: widget.product?.clientUuid,
       name: _nameController.text.trim(),
       category: _category,
       price: int.parse(_priceController.text),
@@ -106,15 +110,18 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       hasVariants: _hasVariants,
       isAvailable: _isAvailable,
       createdAt: widget.product?.createdAt,
+      deletedAt: widget.product?.deletedAt,
     );
 
     try {
       final provider = context.read<ProductProvider>();
+      final syncProvider = context.read<SyncProvider>();
       if (widget.product == null) {
         await provider.addProduct(product);
       } else {
         await provider.updateProduct(product);
       }
+      unawaited(syncProvider.syncPending());
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (error, stackTrace) {
