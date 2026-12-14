@@ -237,8 +237,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               IconButton(
                                 tooltip: 'Cetak ulang PDF',
                                 onPressed: transaction.paymentStatus == 'paid'
-                                    ? () =>
-                                          PdfReceiptService.preview(transaction)
+                                    ? () async {
+                                        try {
+                                          await PdfReceiptService.preview(
+                                            transaction,
+                                          );
+                                        } catch (error, stackTrace) {
+                                          debugPrint(
+                                            'Failed to preview receipt PDF: $error',
+                                          );
+                                          debugPrintStack(
+                                            stackTrace: stackTrace,
+                                            maxFrames: 12,
+                                          );
+                                          if (!context.mounted) return;
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                                const SnackBar(
+                                                  content: Text(
+                                                    'Struk PDF gagal dibuka. Coba lagi.',
+                                                  ),
+                                                ),
+                                              );
+                                        }
+                                      }
                                     : null,
                                 icon: const Icon(
                                   Icons.picture_as_pdf_outlined,

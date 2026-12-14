@@ -25,6 +25,9 @@ class ProductModel {
   final String? createdAt;
   final String? deletedAt;
 
+  String get displayCategory =>
+      category == 'Makanan Ringan' ? 'Snacks' : category;
+
   Map<String, Object?> toMap() {
     return {
       'id': id,

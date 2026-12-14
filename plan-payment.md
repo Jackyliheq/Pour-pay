@@ -2,81 +2,60 @@
 
 ## Status
 
-Pembayaran yang dipilih adalah **Midtrans Core API QRIS Sandbox**. Kerangka
-implementasi client/backend tersedia, termasuk pembuatan QR, pemeriksaan
-status, pembatalan, webhook, verifikasi signature, dan rekonsiliasi lokal.
-Belum ada kredensial atau merchant Sandbox yang dikonfigurasi, sehingga belum
-ada transaksi end-to-end nyata yang diverifikasi.
+Provider tahap ini adalah **Midtrans Core API QRIS Sandbox**; Xendit tidak
+diimplementasikan. Kode client/backend tersedia untuk membuat QR, membaca
+status, membatalkan pembayaran, dan memproses webhook. Belum ada kredensial
+merchant atau project cloud yang dikonfigurasi, jadi transaksi Sandbox nyata
+belum diuji.
 
-Xendit yang ditampilkan sebagai opsi di file simulasi tidak diimplementasikan;
-untuk tahap ini hanya Midtrans Sandbox yang digunakan. Jangan memakai contoh
-key atau data yang tertanam di file simulasi sebagai kredensial nyata.
+## Alur pembayaran
 
-## Alur transaksi
-
-1. Kasir memilih QRIS. Pilihan hanya tersedia jika backend diaktifkan dan
-   pengguna sudah login; transaksi tunai tetap bisa dipakai saat offline.
-2. Flutter mengirim detail transaksi dan UUID operasi ke
+1. QRIS tersedia hanya ketika backend diaktifkan dan pengguna telah login.
+   Penjualan tunai tetap bisa dilakukan offline.
+2. Flutter mengirim transaksi dengan UUID idempotensi ke
    `POST /api/v1/payments/qris`.
-3. Vercel memvalidasi sesi/role dan transaksi, menyimpan record transaksi serta
-   pembayaran secara idempoten, kemudian membuat charge QRIS ke Midtrans
-   Sandbox. Server key hanya berada pada environment server.
-4. Flutter menampilkan gambar QR dari endpoint PourPay dan memeriksa status
-   backend setiap tiga detik. Kasir dapat meminta pemeriksaan ulang atau
-   membatalkan pembayaran.
-5. Midtrans mengirim notifikasi ke `/api/v1/webhooks/midtrans`. Backend
-   memverifikasi signature SHA-512, lalu mengambil status langsung dari Midtrans
-   dan memeriksa invoice serta nominal sebelum memperbarui database.
-6. Flutter hanya menandai transaksi lunas setelah endpoint status PourPay
-   mengembalikan `paid`. QRIS pending tidak masuk perhitungan omzet.
-7. Jika browser terputus/ditutup, record QRIS lokal menyimpan ID pembayaran;
-   setelah login dan sinkronisasi berikutnya, status direkonsiliasi dari server.
-
-## Status pembayaran
+3. Vercel memvalidasi sesi, role, dan detail transaksi; menyimpan transaksi
+   serta pembayaran; lalu meminta charge QRIS ke Midtrans Sandbox.
+4. Flutter menampilkan gambar QR dari endpoint PourPay, memeriksa status setiap
+   tiga detik, dan menyediakan aksi periksa status/batalkan.
+5. Midtrans mengirim notifikasi ke `POST /api/v1/webhooks/midtrans`. Backend
+   memeriksa signature SHA-512, mengambil status langsung dari Midtrans, lalu
+   mencocokkan invoice dan nominal sebelum memperbarui database.
+6. Flutter hanya mencatat pembayaran lunas ketika endpoint status PourPay
+   mengembalikan `paid`. Status pending tidak masuk omzet.
+7. ID pembayaran disimpan lokal untuk direkonsiliasi setelah koneksi pulih.
 
 Status yang digunakan: `pending`, `paid`, `expired`, `failed`, dan `cancelled`.
-Status pembayaran disimpan terpisah dari status sinkronisasi transaksi. Respons
-UI atau klik kasir tidak dapat menjadi bukti pembayaran.
+Klik kasir atau respons pembuatan QR bukan bukti pembayaran.
 
-## Keamanan dan operasional
+## Keamanan
 
-- Midtrans harus tetap disetel ke Sandbox (`MIDTRANS_ENV=sandbox`); implementasi
-  server menolak konfigurasi selain Sandbox.
-- Simpan `MIDTRANS_SERVER_KEY` hanya di environment Vercel. Jangan menaruh key
-  di Flutter, repository, URL, log, atau screenshot.
-- Atur notification URL Sandbox menjadi
+- Server menolak konfigurasi selain `MIDTRANS_ENV=sandbox`.
+- Simpan `MIDTRANS_SERVER_KEY` hanya di environment Vercel. Jangan commit,
+  menaruhnya di Flutter, atau membagikannya melalui chat.
+- Gunakan URL notifikasi Sandbox:
   `https://<domain>/api/v1/webhooks/midtrans`.
-- Polling membaca status tersimpan server; webhook diverifikasi dan status
-  dikonfirmasi melalui Midtrans sebelum database berubah.
-- Gunakan idempotency UUID yang sama untuk retry agar invoice/pembayaran tidak
-  dibuat berulang.
-- Batalkan atau biarkan kedaluwarsa pembayaran yang tidak selesai; jangan
-  hapus transaksi lokal yang belum direkonsiliasi.
-- Jangan aktifkan pembayaran live tanpa proses cutover, rekonsiliasi, dan
-  persetujuan merchant yang terpisah.
+- Retry memakai UUID idempotensi; webhook duplikat tidak boleh menggandakan
+  transaksi.
+- Jangan aktifkan pembayaran live tanpa pengujian, rekonsiliasi, dan persetujuan
+  cutover yang terpisah.
 
-## Validasi sebelum pemakaian
+## Pengujian sebelum dipakai
 
-1. Terapkan Supabase migration pada project staging dan siapkan akun owner.
-2. Isi Vercel Preview dengan Supabase credentials dan key Sandbox.
-3. Uji satu pembayaran sukses dan pastikan transaksi baru dihitung sebagai
-   omzet setelah status `paid`.
-4. Uji pembayaran expired, failed, cancelled, webhook duplikat, signature
-   salah, jumlah tidak cocok, retry, serta refresh/penutupan browser saat
-   status pending.
-5. Pastikan kasir tanpa koneksi tidak bisa membuat QRIS dan tetap dapat
-   menyelesaikan penjualan tunai.
-6. Cocokkan transaksi, nominal, invoice, dan status pada dashboard Midtrans
-   Sandbox dengan database dan riwayat PourPay.
-7. Setelah deploy, pantau error gateway tanpa mencatat data pelanggan atau
-   kredensial.
+1. Terapkan migration Supabase dan siapkan akun owner di project Preview.
+2. Atur kredensial Sandbox dan webhook URL pada dashboard provider.
+3. Uji transaksi sukses dan pastikan status `paid` baru dihitung sebagai omzet.
+4. Uji expired, failed, cancelled, webhook duplikat, signature salah, nominal
+   tidak cocok, retry, serta browser ditutup ketika pembayaran masih pending.
+5. Pastikan tanpa koneksi QRIS tidak dapat dibuat dan pembayaran tunai tetap
+   dapat diselesaikan.
+6. Cocokkan invoice, nominal, dan status pada dashboard Midtrans Sandbox dengan
+   database dan riwayat PourPay.
 
-## Hal yang masih perlu dibahas
+## Hal yang masih perlu disiapkan
 
-- Kredensial, akun merchant, dan notifikasi Sandbox harus disediakan/diatur
-  pada dashboard Vercel dan Midtrans sebelum tes nyata.
-- Domain Vercel final perlu dimasukkan ke konfigurasi notifikasi Midtrans.
-- Aturan pengembalian dana/refund, rekonsiliasi operasional, dan waktu cutover
-  ke production belum disepakati.
-- Kebijakan retensi backup berlaku untuk snapshot transaksi yang berisi nama
-  dan umur pelanggan; tetapkan sebelum menyimpan data produksi.
+- Kredensial merchant Sandbox dan konfigurasi notification URL.
+- Domain Vercel Preview/Production.
+- Proses refund/rekonsiliasi operasional sebelum cutover live.
+- Kebijakan backup untuk snapshot transaksi yang berisi nama dan umur
+  pelanggan.
